@@ -1,0 +1,14 @@
+{
+  "name": "x-clone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Text-based X (Twitter) clone with @grok multi-LLM routing",
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "seed": "npm --prefix backend run seed",
+    "build": "npm --prefix frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
