@@ -4,10 +4,10 @@
   "private": true,
   "main": "dist/server.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch --tsconfig tsconfig.dev.json src/server.ts",
     "start": "node dist/server.js",
-    "build": "tsc",
-    "typecheck": "tsc --noEmit",
+    "build": "tsc -b ../shared && tsc",
+    "typecheck": "tsc -b ../shared && tsc --noEmit",
     "seed": "node seed.js"
   },
   "dependencies": {

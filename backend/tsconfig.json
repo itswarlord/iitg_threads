@@ -6,8 +6,9 @@
     "rootDir": "src",
     "outDir": "dist",
     "paths": {
-      "@shared": ["../shared/src/index.ts"]
+      "@shared": ["../shared/dist/index.d.ts"]
     }
   },
+  "references": [{ "path": "../shared" }],
   "include": ["src/**/*.ts"]
 }

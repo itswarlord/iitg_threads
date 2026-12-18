@@ -1,5 +1,10 @@
+import { RESERVED_HANDLES } from '@shared';
 import cors from 'cors';
 import express from 'express';
+
+if (!RESERVED_HANDLES.has('grok')) {
+  throw new Error('Invalid @shared contract');
+}
 
 const app = express();
 
