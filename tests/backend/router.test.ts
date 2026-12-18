@@ -205,4 +205,46 @@ describe('deterministic @grok router', () => {
     expect(directConfigured.primaryProvider).toBe('gemini');
     expect(directConfigured.fallbackChain).toEqual(['groq']);
   });
+
+  it('caps creative score at flat +3 and maps general groq ancestors to quick_qa stickiness', () => {
+    const multiCreative = decideRoute({
+      triggerTag: 'grok',
+      content: '@grok write a poem',
+      threadTurns: 2,
+      ancestors: [
+        {
+          authorHandle: 'grok',
+          isAI: true,
+          providerUsed: 'gemini',
+          category: 'coding',
+          content: 'Here is the async fix.',
+        },
+      ],
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(multiCreative.scores.creative).toBe(3);
+    expect(multiCreative.stickinessApplied).toBe(true);
+    expect(multiCreative.primaryProvider).toBe('gemini');
+
+    const generalAncestor = decideRoute({
+      triggerTag: 'grok',
+      content:
+        '@grok please elaborate on that with a bit more detail so our team can follow every nuance of the topic',
+      threadTurns: 2,
+      ancestors: [
+        {
+          authorHandle: 'grok',
+          isAI: true,
+          providerUsed: 'groq',
+          category: 'general',
+          content: 'Sure, happy to help!',
+        },
+      ],
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(generalAncestor.stickinessApplied).toBe(true);
+    expect(generalAncestor.scores.quick_qa).toBe(3);
+    expect(generalAncestor.category).toBe('quick_qa');
+    expect(generalAncestor.primaryProvider).toBe('groq');
+  });
 });

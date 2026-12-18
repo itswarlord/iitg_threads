@@ -134,11 +134,7 @@ function scorePrompt(
   }
   const quick_qa = Math.min(6, quickHits * 3);
 
-  let creativeHits = 0;
-  for (const re of CREATIVE_CUES) {
-    if (re.test(cleaned)) creativeHits += 1;
-  }
-  const creative = Math.min(6, creativeHits * 3);
+  const creative = CREATIVE_CUES.some((re) => re.test(cleaned)) ? 3 : 0;
 
   return { coding, reasoning, quick_qa, creative, general: 0 };
 }
@@ -249,7 +245,9 @@ export function decideRoute(input: RouteInput): RoutingDecisionDTO {
     (cleaned.length <= 120 || REFERENTIAL_CUE_RE.test(cleaned))
   ) {
     const candidateBucket =
-      prevGrok.category && CATEGORY_TO_PROVIDER[prevGrok.category] === prevGrok.providerUsed
+      prevGrok.category &&
+      prevGrok.category !== 'general' &&
+      CATEGORY_TO_PROVIDER[prevGrok.category] === prevGrok.providerUsed
         ? prevGrok.category
         : PROVIDER_DEFAULT_CATEGORY[prevGrok.providerUsed];
 
