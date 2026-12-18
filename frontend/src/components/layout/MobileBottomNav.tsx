@@ -12,7 +12,7 @@ export function MobileBottomNav({ onComposeClick }: MobileBottomNavProps) {
   const { unreadNotificationsCount } = useFeed();
 
   const links = [
-    { to: '/', label: 'Home', icon: Home, end: true },
+    { to: '/home', label: 'Home', icon: Home, end: true },
     { to: '/explore', label: 'Explore', icon: Search },
     { to: '/grok', label: 'Grok', icon: Sparkles },
     {

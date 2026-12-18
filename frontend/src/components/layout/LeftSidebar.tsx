@@ -23,7 +23,7 @@ export function LeftSidebar({ onComposeClick }: LeftSidebarProps) {
   const navigate = useNavigate();
 
   const navItems = [
-    { to: '/', label: 'Home', icon: Home, end: true },
+    { to: '/home', label: 'Home', icon: Home, end: true },
     { to: '/explore', label: 'Explore', icon: Search },
     {
       to: '/notifications',
@@ -45,7 +45,7 @@ export function LeftSidebar({ onComposeClick }: LeftSidebarProps) {
       <div className="flex flex-col items-center xl:items-start gap-1">
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => navigate('/home')}
           aria-label="X Home"
           className="mb-2 flex h-12 w-12 items-center justify-center rounded-full text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
         >

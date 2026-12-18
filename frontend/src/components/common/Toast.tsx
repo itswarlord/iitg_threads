@@ -85,3 +85,7 @@ export function useToast(): ToastContextValue {
   }
   return ctx;
 }
+
+export function useHasToast(): boolean {
+  return useContext(ToastContext) !== null;
+}

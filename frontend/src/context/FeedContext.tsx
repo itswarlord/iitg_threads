@@ -222,7 +222,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       const quoted = repostOfId ? posts.find((p) => p.id === repostOfId && !p.deleted) ?? null : null;
 
       const newPost: PostDTO = {
-        id: `post-${Date.now()}`,
+        id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: {
           id: user.id,
           handle: user.handle,
@@ -269,7 +269,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
 
       const { hashtags, mentions } = extractEntities(trimmed);
       const reply: PostDTO = {
-        id: `post-${Date.now()}`,
+        id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: {
           id: user.id,
           handle: user.handle,
@@ -502,4 +502,8 @@ export function useFeed(): FeedContextValue {
     throw new Error('useFeed must be used within FeedProvider');
   }
   return ctx;
+}
+
+export function useOptionalFeed(): FeedContextValue | null {
+  return useContext(FeedContext);
 }

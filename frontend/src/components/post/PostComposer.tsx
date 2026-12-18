@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { PostDTO, TrendDTO, UserDTO } from '@shared';
 import { MOCK_TRENDS, MOCK_USERS } from '../../mocks/seedData';
@@ -21,6 +21,7 @@ interface PostComposerProps {
   authorHandle?: string;
   autoFocus?: boolean;
   compact?: boolean;
+  externalInsert?: { token: string; seq: number } | null;
 }
 
 interface TriggerMatch {
@@ -53,6 +54,7 @@ export function PostComposer({
   authorHandle = 'iitg_dev',
   autoFocus = false,
   compact = false,
+  externalInsert = null,
 }: PostComposerProps) {
   const [content, setContent] = useState(initialValue);
   const [caret, setCaret] = useState(initialValue.length);
@@ -60,6 +62,21 @@ export function PostComposer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!externalInsert) return;
+    const tag = externalInsert.token;
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`, 'i');
+    setContent((prev) => {
+      if (regex.test(prev)) return prev;
+      const prefix = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
+      const next = `${prev}${prefix}${tag} `;
+      setCaret(next.length);
+      return next;
+    });
+    textareaRef.current?.focus();
+  }, [externalInsert]);
 
   const trimmedLength = content.trim().length;
   const charCount = content.length;
