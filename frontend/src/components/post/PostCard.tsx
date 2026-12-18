@@ -1,0 +1,360 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  BarChart2,
+  Bookmark,
+  Heart,
+  MessageCircle,
+  Quote,
+  Repeat2,
+  Trash2,
+} from 'lucide-react';
+import type { PostDTO } from '@shared';
+import { AvatarBadge } from '../common/AvatarBadge';
+import { ConfirmModal } from '../common/ConfirmModal';
+import { RichText } from '../common/RichText';
+import { formatCount, formatRelativeTime } from '../../utils/format';
+import { FailedReplyCard } from './FailedReplyCard';
+import { GrokXRayPill } from './GrokXRayPill';
+
+interface PostCardProps {
+  post: PostDTO;
+  focused?: boolean;
+  showThreadLine?: boolean;
+  replyingToHandle?: string;
+  onLike?: (postId: string) => void;
+  onRepost?: (postId: string) => void;
+  onQuote?: (post: PostDTO) => void;
+  onBookmark?: (postId: string) => void;
+  onDelete?: (postId: string) => void;
+  onRetryAI?: (postId: string) => Promise<void> | void;
+  onNavigate?: (postId: string) => void;
+  onHashtagClick?: (tag: string) => void;
+  onMentionClick?: (handle: string) => void;
+}
+
+export function PostCard({
+  post,
+  focused = false,
+  showThreadLine = false,
+  replyingToHandle,
+  onLike,
+  onRepost,
+  onQuote,
+  onBookmark,
+  onDelete,
+  onRetryAI,
+  onNavigate,
+  onHashtagClick,
+  onMentionClick,
+}: PostCardProps) {
+  const [repostMenuOpen, setRepostMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const repostMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!repostMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (repostMenuRef.current && !repostMenuRef.current.contains(event.target as Node)) {
+        setRepostMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [repostMenuOpen]);
+
+  if (post.aiStatus === 'failed') {
+    return <FailedReplyCard post={post} onRetry={onRetryAI} />;
+  }
+
+  if (post.deleted) {
+    return (
+      <div
+        className={`flex gap-3 px-4 py-3 text-[14px] text-[#536471] ${
+          showThreadLine ? '' : 'border-b border-[#EFF3F4]'
+        }`}
+      >
+        <div className="flex flex-col items-center">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EFF3F4] text-[#536471]">
+            —
+          </div>
+          {showThreadLine && <div className="mt-1 w-0.5 grow bg-[#CFD9DE]" />}
+        </div>
+        <div className="flex items-center py-2 italic">This post was deleted</div>
+      </div>
+    );
+  }
+
+  const author = post.author ?? {
+    id: 'unknown',
+    handle: 'unknown',
+    name: 'Unknown',
+    isAI: false,
+  };
+
+  const handleCardClick = () => {
+    onNavigate?.(post.id);
+  };
+
+  return (
+    <>
+      <article
+        onClick={handleCardClick}
+        className={`flex gap-3 px-4 py-3 transition-colors ${
+          showThreadLine ? '' : 'border-b border-[#EFF3F4]'
+        } ${onNavigate ? 'cursor-pointer hover:bg-[#F7F9F9]/80' : ''} ${
+          focused ? 'bg-[#F7F9F9] ring-2 ring-inset ring-[#1D9BF0]/45' : ''
+        }`}
+      >
+        <div className="flex flex-col items-center">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMentionClick?.(author.handle);
+            }}
+            className="rounded-full focus:outline-none"
+          >
+            <AvatarBadge name={author.name} handle={author.handle} isAI={author.isAI} size="md" />
+          </button>
+          {showThreadLine && <div className="mt-1.5 w-0.5 grow bg-[#CFD9DE]" />}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[15px] leading-tight">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMentionClick?.(author.handle);
+              }}
+              className="truncate font-bold text-[#0F1419] hover:underline"
+            >
+              {author.name}
+            </button>
+            {author.isAI && (
+              <span className="shrink-0 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+                AI
+              </span>
+            )}
+            <span className="truncate text-[#536471]">@{author.handle}</span>
+            <span className="text-[#536471]">·</span>
+            <span className="shrink-0 text-[#536471]">{formatRelativeTime(post.createdAt)}</span>
+
+            {onDelete && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirmDeleteOpen(true);
+                }}
+                aria-label="Delete post"
+                className="ml-auto rounded-full p-1.5 text-[#536471] transition-colors hover:bg-[#F4212E]/10 hover:text-[#F4212E]"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {replyingToHandle && (
+            <div className="mt-0.5 text-[13px] text-[#536471]">
+              Replying to{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMentionClick?.(replyingToHandle);
+                }}
+                className="text-[#1D9BF0] hover:underline"
+              >
+                @{replyingToHandle}
+              </button>
+            </div>
+          )}
+
+          <div className="mt-1 text-[15px]">
+            <RichText
+              content={post.content}
+              onHashtagClick={onHashtagClick}
+              onMentionClick={onMentionClick}
+            />
+          </div>
+
+          {post.aiMeta && <GrokXRayPill meta={post.aiMeta} />}
+
+          {post.repostOf && (
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!post.repostOf?.deleted && post.repostOf) {
+                  onNavigate?.(post.repostOf.id);
+                }
+              }}
+              className={`mt-2.5 rounded-2xl border border-[#EFF3F4] p-3 ${
+                post.repostOf.deleted
+                  ? 'bg-[#F7F9F9] text-[14px] italic text-[#536471]'
+                  : 'bg-white transition-colors hover:bg-[#F7F9F9]'
+              }`}
+            >
+              {post.repostOf.deleted ? (
+                <span>This post was deleted</span>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 text-[14px]">
+                    <AvatarBadge
+                      name={post.repostOf.author?.name ?? 'User'}
+                      handle={post.repostOf.author?.handle ?? 'user'}
+                      isAI={post.repostOf.author?.isAI}
+                      size="xs"
+                    />
+                    <span className="truncate font-bold text-[#0F1419]">
+                      {post.repostOf.author?.name ?? 'User'}
+                    </span>
+                    <span className="truncate text-[#536471]">
+                      @{post.repostOf.author?.handle ?? 'user'}
+                    </span>
+                    <span className="text-[#536471]">·</span>
+                    <span className="shrink-0 text-[#536471]">
+                      {formatRelativeTime(post.repostOf.createdAt)}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[14px]">
+                    <RichText
+                      content={post.repostOf.content}
+                      onHashtagClick={onHashtagClick}
+                      onMentionClick={onMentionClick}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="mt-2.5 flex max-w-[440px] items-center justify-between text-[13px] text-[#536471]">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate?.(post.id);
+              }}
+              aria-label={`Reply (${post.repliesCount})`}
+              className="group inline-flex items-center gap-1.5 rounded-full py-1 pr-2 transition-colors hover:text-[#1D9BF0]"
+            >
+              <span className="rounded-full p-1.5 group-hover:bg-[#1D9BF0]/10">
+                <MessageCircle className="h-[18px] w-[18px]" />
+              </span>
+              <span>{formatCount(post.repliesCount)}</span>
+            </button>
+
+            <div className="relative" ref={repostMenuRef}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuote) {
+                    setRepostMenuOpen((prev) => !prev);
+                  } else {
+                    onRepost?.(post.id);
+                  }
+                }}
+                aria-label={`Repost (${post.repostsCount})`}
+                aria-expanded={repostMenuOpen}
+                className={`group inline-flex items-center gap-1.5 rounded-full py-1 pr-2 transition-colors ${
+                  post.repostedByMe ? 'text-[#00BA7C]' : 'hover:text-[#00BA7C]'
+                }`}
+              >
+                <span className="rounded-full p-1.5 group-hover:bg-[#00BA7C]/10">
+                  <Repeat2 className="h-[18px] w-[18px]" />
+                </span>
+                <span>{formatCount(post.repostsCount)}</span>
+              </button>
+
+              {repostMenuOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute left-0 top-full z-20 mt-1 w-36 overflow-hidden rounded-xl border border-[#EFF3F4] bg-white py-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepostMenuOpen(false);
+                      onRepost?.(post.id);
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[14px] font-bold text-[#0F1419] hover:bg-[#F7F9F9]"
+                  >
+                    <Repeat2 className="h-4 w-4" />
+                    {post.repostedByMe ? 'Undo repost' : 'Repost'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepostMenuOpen(false);
+                      onQuote?.(post);
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[14px] font-bold text-[#0F1419] hover:bg-[#F7F9F9]"
+                  >
+                    <Quote className="h-4 w-4" />
+                    Quote
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onLike?.(post.id);
+              }}
+              aria-label={`Like (${post.likesCount})`}
+              className={`group inline-flex items-center gap-1.5 rounded-full py-1 pr-2 transition-colors ${
+                post.likedByMe ? 'text-[#F91880]' : 'hover:text-[#F91880]'
+              }`}
+            >
+              <span className="rounded-full p-1.5 group-hover:bg-[#F91880]/10">
+                <Heart
+                  className={`h-[18px] w-[18px] ${post.likedByMe ? 'fill-[#F91880]' : ''}`}
+                />
+              </span>
+              <span>{formatCount(post.likesCount)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onBookmark?.(post.id);
+              }}
+              aria-label={`Bookmark (${post.bookmarksCount})`}
+              className={`group inline-flex items-center gap-1 rounded-full p-1.5 transition-colors ${
+                post.bookmarkedByMe
+                  ? 'text-[#1D9BF0]'
+                  : 'hover:bg-[#1D9BF0]/10 hover:text-[#1D9BF0]'
+              }`}
+            >
+              <Bookmark
+                className={`h-[18px] w-[18px] ${post.bookmarkedByMe ? 'fill-[#1D9BF0]' : ''}`}
+              />
+            </button>
+
+            <div className="inline-flex items-center gap-1 py-1 pr-1 text-[#536471]">
+              <BarChart2 className="h-4 w-4" />
+              <span>{formatCount(post.views)}</span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title="Delete post?"
+        description="This can’t be undone and it will be removed from your profile and feeds."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          onDelete?.(post.id);
+        }}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+    </>
+  );
+}

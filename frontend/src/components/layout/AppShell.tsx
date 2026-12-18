@@ -1,0 +1,139 @@
+import { useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useFeed } from '../../context/FeedContext';
+import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { AvatarBadge } from '../common/AvatarBadge';
+import { useToast } from '../common/Toast';
+import { PostComposer } from '../post/PostComposer';
+import { LeftSidebar } from './LeftSidebar';
+import { MobileBottomNav } from './MobileBottomNav';
+import { RightSidebar } from './RightSidebar';
+
+interface AppShellProps {
+  children: ReactNode;
+  title?: string;
+  onNextShortcut?: () => void;
+  onPrevShortcut?: () => void;
+  onLikeShortcut?: () => void;
+  onEscapeShortcut?: () => void;
+}
+
+export function AppShell({
+  children,
+  title = 'Home',
+  onNextShortcut,
+  onPrevShortcut,
+  onLikeShortcut,
+  onEscapeShortcut,
+}: AppShellProps) {
+  const [composeOpen, setComposeOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const { user, users } = useAuth();
+  const { createPost, trends } = useFeed();
+  const { showToast } = useToast();
+
+  useKeyboardShortcuts({
+    onCompose: () => setComposeOpen(true),
+    onSearch: () => {
+      if (searchInputRef.current) {
+        searchInputRef.current.focus();
+      } else {
+        navigate('/explore');
+      }
+    },
+    onNext: onNextShortcut,
+    onPrev: onPrevShortcut,
+    onLike: onLikeShortcut,
+    onEscape: () => {
+      if (composeOpen) {
+        setComposeOpen(false);
+      } else {
+        onEscapeShortcut?.();
+      }
+    },
+  });
+
+  const handleModalSubmit = async (content: string) => {
+    try {
+      await createPost(content);
+      setComposeOpen(false);
+      showToast('Your post was sent', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-white text-[#0F1419]">
+      <div className="mx-auto flex max-w-[1265px] justify-center">
+        <LeftSidebar onComposeClick={() => setComposeOpen(true)} />
+
+        <main className="min-h-screen w-full max-w-[600px] border-x border-[#EFF3F4] pb-16 md:pb-0">
+          <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:hidden">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/profile/${user.handle}`)}
+                aria-label="Open profile"
+              >
+                <AvatarBadge name={user.name} handle={user.handle} size="sm" />
+              </button>
+            ) : (
+              <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current" aria-hidden="true">
+                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+              </svg>
+            )}
+            <h1 className="text-[18px] font-bold text-[#0F1419]">{title}</h1>
+          </header>
+
+          {children}
+        </main>
+
+        <RightSidebar searchInputRef={searchInputRef} />
+      </div>
+
+      <MobileBottomNav onComposeClick={() => setComposeOpen(true)} />
+
+      {composeOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-12"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Compose post"
+          onClick={() => setComposeOpen(false)}
+        >
+          <div
+            className="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#EFF3F4] px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setComposeOpen(false)}
+                aria-label="Close composer"
+                className="rounded-full p-1.5 text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <span className="text-[13px] font-medium text-[#536471]">
+                Tip: Mention @grok for AI routing
+              </span>
+            </div>
+
+            <PostComposer
+              autoFocus
+              authorName={user?.name ?? 'Guest'}
+              authorHandle={user?.handle ?? 'guest'}
+              mentionCandidates={users}
+              trendCandidates={trends}
+              onSubmit={handleModalSubmit}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

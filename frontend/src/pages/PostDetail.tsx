@@ -1,0 +1,446 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Bookmark,
+  Heart,
+  MessageCircle,
+  Quote,
+  Repeat2,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type { AITag } from '@shared';
+import { AvatarBadge } from '../components/common/AvatarBadge';
+import { ConfirmModal } from '../components/common/ConfirmModal';
+import { EmptyState } from '../components/common/EmptyState';
+import { RichText } from '../components/common/RichText';
+import { useToast } from '../components/common/Toast';
+import { AppShell } from '../components/layout/AppShell';
+import { GrokXRayPill } from '../components/post/GrokXRayPill';
+import { PostCard } from '../components/post/PostCard';
+import { PostComposer } from '../components/post/PostComposer';
+import { QuoteModal } from '../components/post/QuoteModal';
+import { StreamingReplyCard, type StreamingMetaPreview } from '../components/post/StreamingReplyCard';
+import { useAuth } from '../context/AuthContext';
+import { useFeed } from '../context/FeedContext';
+import { usePostActions } from '../hooks/usePostActions';
+import { formatCount, formatFullTimestamp } from '../utils/format';
+
+const QUICK_AI_TAGS: AITag[] = ['grok', 'gemini', 'groq', 'openrouter'];
+
+interface MockStreamItem {
+  id: string;
+  triggerTag: AITag;
+  content: string;
+  meta: StreamingMetaPreview;
+}
+
+export default function PostDetail() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const { user, users } = useAuth();
+  const { getPostThread, replyToPost, trends } = useFeed();
+  const { showToast } = useToast();
+  const actions = usePostActions();
+
+  const [externalInsert, setExternalInsert] = useState<{ token: string; seq: number } | null>(null);
+  const [confirmDeleteFocal, setConfirmDeleteFocal] = useState(false);
+  const [repostMenuOpen, setRepostMenuOpen] = useState(false);
+  const [streamingReplies, setStreamingReplies] = useState<MockStreamItem[]>([]);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of timersRef.current) {
+        window.clearTimeout(timer);
+      }
+      timersRef.current = [];
+    };
+  }, []);
+
+  const { post, ancestors, replies } = getPostThread(id);
+  const parentPost = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
+
+  const triggerTagShortcut = (tag: AITag) => {
+    setExternalInsert((prev) => ({ token: `@${tag}`, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const handleReplySubmit = async (content: string) => {
+    if (!post) return;
+    try {
+      await replyToPost(post.id, content);
+      showToast('Reply posted', 'success');
+
+      // Preview concurrent Stage 1 streaming cards when AI handles are tagged
+      const stripped = content.replace(/```[\s\S]*?```/g, ' ');
+      const tags = Array.from(
+        new Set(
+          Array.from(stripped.matchAll(/(?:^|\s)@(grok|gemini|groq|openrouter)\b/gi), (m) =>
+            m[1].toLowerCase() as AITag,
+          ),
+        ),
+      ).slice(0, 2);
+
+      if (tags.length > 0) {
+        const items: MockStreamItem[] = tags.map((tag) => ({
+          id: `stream-${Date.now()}-${tag}`,
+          triggerTag: tag,
+          content: `Previewing Stage 1 ${tag} stream across thread context…`,
+          meta: {
+            provider: tag === 'grok' ? 'gemini' : tag,
+            model:
+              tag === 'groq'
+                ? 'llama-3.1-8b-instant'
+                : tag === 'openrouter'
+                  ? 'llama-3.3-70b-instruct:free'
+                  : 'gemini-2.5-flash',
+            category: 'reasoning',
+            routingReason: `Stage 1 preview (${tag})`,
+            stickinessApplied: false,
+            cacheHit: false,
+            fallbackUsed: false,
+            contextTurns: ancestors.length + 1,
+            siblingCount: 0,
+            checkpointMode: 'none',
+          },
+        }));
+        setStreamingReplies(items);
+        const timer = window.setTimeout(() => setStreamingReplies([]), 900);
+        timersRef.current.push(timer);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to post reply', 'error');
+    }
+  };
+
+  return (
+    <AppShell title="Post">
+      <div className="sticky top-0 z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          aria-label="Back"
+          className="rounded-full p-2 text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <h2 className="text-[20px] font-extrabold text-[#0F1419]">Post</h2>
+      </div>
+
+      {!post ? (
+        <EmptyState
+          title="Post not found"
+          description="This post may have been deleted or the link is incorrect."
+          action={
+            <button
+              type="button"
+              onClick={() => navigate('/home')}
+              className="rounded-full bg-[#1D9BF0] px-5 py-2 text-[14px] font-bold text-white hover:bg-[#1A8CD8]"
+            >
+              Back to Home
+            </button>
+          }
+        />
+      ) : (
+        <>
+          {ancestors.map((ancestor, idx) => (
+            <PostCard
+              key={ancestor.id}
+              post={ancestor}
+              showThreadLine
+              replyingToHandle={
+                idx > 0 && !ancestors[idx - 1].deleted
+                  ? ancestors[idx - 1].author?.handle
+                  : undefined
+              }
+              onLike={actions.handleLike}
+              onRepost={actions.handleRepost}
+              onQuote={actions.handleQuote}
+              onBookmark={actions.handleBookmark}
+              onDelete={actions.canDelete(ancestor) ? actions.handleDelete : undefined}
+              onNavigate={actions.handleNavigatePost}
+              onHashtagClick={actions.handleHashtagClick}
+              onMentionClick={actions.handleMentionClick}
+            />
+          ))}
+
+          {post.deleted ? (
+            <div className="border-b border-[#EFF3F4] px-4 py-4 text-[15px] italic text-[#536471]">
+              This post was deleted
+            </div>
+          ) : (
+            <article className="border-b border-[#EFF3F4] px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => post.author && actions.handleMentionClick(post.author.handle)}
+                  >
+                    <AvatarBadge
+                      name={post.author?.name ?? 'Unknown'}
+                      handle={post.author?.handle ?? 'unknown'}
+                      isAI={post.author?.isAI}
+                      size="md"
+                    />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => post.author && actions.handleMentionClick(post.author.handle)}
+                        className="truncate text-[15px] font-bold text-[#0F1419] hover:underline"
+                      >
+                        {post.author?.name ?? 'Unknown'}
+                      </button>
+                      {post.author?.isAI && (
+                        <span className="rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+                          AI
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[14px] text-[#536471]">@{post.author?.handle ?? 'unknown'}</div>
+                  </div>
+                </div>
+
+                {actions.canDelete(post) && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteFocal(true)}
+                    aria-label="Delete post"
+                    className="rounded-full p-2 text-[#536471] transition-colors hover:bg-[#F4212E]/10 hover:text-[#F4212E]"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {parentPost && !parentPost.deleted && parentPost.author && (
+                <div className="mt-2 text-[14px] text-[#536471]">
+                  Replying to{' '}
+                  <button
+                    type="button"
+                    onClick={() => actions.handleMentionClick(parentPost.author!.handle)}
+                    className="text-[#1D9BF0] hover:underline"
+                  >
+                    @{parentPost.author.handle}
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-3 text-[17px]">
+                <RichText
+                  content={post.content}
+                  onHashtagClick={actions.handleHashtagClick}
+                  onMentionClick={actions.handleMentionClick}
+                />
+              </div>
+
+              {post.aiMeta && <GrokXRayPill meta={post.aiMeta} />}
+
+              {post.repostOf && (
+                <div
+                  onClick={() => !post.repostOf?.deleted && post.repostOf && actions.handleNavigatePost(post.repostOf.id)}
+                  className="mt-3 cursor-pointer rounded-2xl border border-[#EFF3F4] p-3 hover:bg-[#F7F9F9]"
+                >
+                  {post.repostOf.deleted ? (
+                    <span className="text-[14px] italic text-[#536471]">This post was deleted</span>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-1.5 text-[14px]">
+                        <AvatarBadge
+                          name={post.repostOf.author?.name ?? 'User'}
+                          handle={post.repostOf.author?.handle ?? 'user'}
+                          isAI={post.repostOf.author?.isAI}
+                          size="xs"
+                        />
+                        <span className="font-bold text-[#0F1419]">{post.repostOf.author?.name}</span>
+                        <span className="text-[#536471]">@{post.repostOf.author?.handle}</span>
+                      </div>
+                      <div className="mt-1 text-[14px]">
+                        <RichText content={post.repostOf.content} />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-3 border-b border-[#EFF3F4] pb-3 text-[14px] text-[#536471]">
+                {formatFullTimestamp(post.createdAt)} ·{' '}
+                <span className="font-bold text-[#0F1419]">{formatCount(post.views) || 0}</span> Views
+              </div>
+
+              <div className="flex items-center gap-5 border-b border-[#EFF3F4] py-2.5 text-[14px] text-[#536471]">
+                <span>
+                  <strong className="text-[#0F1419]">{post.repliesCount}</strong> Replies
+                </span>
+                <span>
+                  <strong className="text-[#0F1419]">{post.repostsCount}</strong> Reposts
+                </span>
+                <span>
+                  <strong className="text-[#0F1419]">{post.likesCount}</strong> Likes
+                </span>
+                <span>
+                  <strong className="text-[#0F1419]">{post.bookmarksCount}</strong> Bookmarks
+                </span>
+              </div>
+
+              <div className="relative flex items-center justify-around pt-2 text-[#536471]">
+                <button
+                  type="button"
+                  aria-label={`Reply (${post.repliesCount})`}
+                  className="rounded-full p-2 hover:bg-[#1D9BF0]/10 hover:text-[#1D9BF0]"
+                >
+                  <MessageCircle className="h-5 w-5" />
+                </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label={`Repost (${post.repostsCount})`}
+                    onClick={() => setRepostMenuOpen((prev) => !prev)}
+                    className={`rounded-full p-2 hover:bg-[#00BA7C]/10 ${
+                      post.repostedByMe ? 'text-[#00BA7C]' : 'hover:text-[#00BA7C]'
+                    }`}
+                  >
+                    <Repeat2 className="h-5 w-5" />
+                  </button>
+                  {repostMenuOpen && (
+                    <div className="absolute left-0 top-full z-20 mt-1 w-36 rounded-xl border border-[#EFF3F4] bg-white py-1 shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepostMenuOpen(false);
+                          actions.handleRepost(post.id);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[14px] font-bold text-[#0F1419] hover:bg-[#F7F9F9]"
+                      >
+                        <Repeat2 className="h-4 w-4" />
+                        {post.repostedByMe ? 'Undo repost' : 'Repost'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepostMenuOpen(false);
+                          actions.handleQuote(post);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[14px] font-bold text-[#0F1419] hover:bg-[#F7F9F9]"
+                      >
+                        <Quote className="h-4 w-4" />
+                        Quote
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-label={`Like (${post.likesCount})`}
+                  onClick={() => actions.handleLike(post.id)}
+                  className={`rounded-full p-2 hover:bg-[#F91880]/10 ${
+                    post.likedByMe ? 'text-[#F91880]' : 'hover:text-[#F91880]'
+                  }`}
+                >
+                  <Heart className={`h-5 w-5 ${post.likedByMe ? 'fill-[#F91880]' : ''}`} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={`Bookmark (${post.bookmarksCount})`}
+                  onClick={() => actions.handleBookmark(post.id)}
+                  className={`rounded-full p-2 hover:bg-[#1D9BF0]/10 ${
+                    post.bookmarkedByMe ? 'text-[#1D9BF0]' : 'hover:text-[#1D9BF0]'
+                  }`}
+                >
+                  <Bookmark className={`h-5 w-5 ${post.bookmarkedByMe ? 'fill-[#1D9BF0]' : ''}`} />
+                </button>
+              </div>
+            </article>
+          )}
+
+          {!post.deleted && user && (
+            <section className="border-b border-[#EFF3F4] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 text-[13px] text-[#536471]">
+                <span>
+                  Replying to{' '}
+                  <span className="font-medium text-[#1D9BF0]">@{post.author?.handle}</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[12px] font-medium">
+                    <Sparkles className="h-3.5 w-3.5 text-[#1D9BF0]" />
+                    Ask another model:
+                  </span>
+                  {QUICK_AI_TAGS.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => triggerTagShortcut(tag)}
+                      className="rounded-full border border-[#EFF3F4] bg-[#F7F9F9] px-2.5 py-0.5 text-[12px] font-semibold text-[#1D9BF0] transition-colors hover:bg-[#1D9BF0]/10"
+                    >
+                      @{tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <PostComposer
+                compact
+                placeholder="Post your reply"
+                submitLabel="Reply"
+                replyToPostId={post.id}
+                authorName={user.name}
+                authorHandle={user.handle}
+                mentionCandidates={users}
+                trendCandidates={trends}
+                externalInsert={externalInsert}
+                onSubmit={handleReplySubmit}
+              />
+            </section>
+          )}
+
+          {streamingReplies.map((item) => (
+            <StreamingReplyCard
+              key={item.id}
+              triggerTag={item.triggerTag}
+              content={item.content}
+              meta={item.meta}
+            />
+          ))}
+
+          <div>
+            {replies.map((reply) => (
+              <PostCard
+                key={reply.id}
+                post={reply}
+                replyingToHandle={post.author?.handle}
+                onLike={actions.handleLike}
+                onRepost={actions.handleRepost}
+                onQuote={actions.handleQuote}
+                onBookmark={actions.handleBookmark}
+                onDelete={actions.canDelete(reply) ? actions.handleDelete : undefined}
+                onRetryAI={actions.handleRetryAI}
+                onNavigate={actions.handleNavigatePost}
+                onHashtagClick={actions.handleHashtagClick}
+                onMentionClick={actions.handleMentionClick}
+              />
+            ))}
+          </div>
+
+          <ConfirmModal
+            open={confirmDeleteFocal}
+            title="Delete post?"
+            description="This can’t be undone and it will be removed from your profile and feeds."
+            confirmLabel="Delete"
+            onConfirm={() => {
+              setConfirmDeleteFocal(false);
+              actions.handleDelete(post.id);
+              navigate('/home');
+            }}
+            onCancel={() => setConfirmDeleteFocal(false)}
+          />
+          <QuoteModal post={actions.quotingPost} onClose={() => actions.setQuotingPost(null)} />
+        </>
+      )}
+    </AppShell>
+  );
+}
