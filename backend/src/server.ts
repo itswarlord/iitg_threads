@@ -1,13 +1,17 @@
 import './registerShared';
-import path from 'path';
-import dotenv from 'dotenv';
 import app from './app';
+import { connectDB } from './config/db';
+import { env } from './config/env';
+import { logger } from './utils/logger';
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+async function bootstrap(): Promise<void> {
+  await connectDB();
+  app.listen(env.PORT, env.HOST, () => {
+    logger.info('[SERVER]', `Backend listening on http://${env.HOST}:${env.PORT}`);
+  });
+}
 
-const PORT = Number(process.env.PORT) || 5000;
-const HOST = process.env.HOST || '0.0.0.0';
-
-app.listen(PORT, HOST, () => {
-  console.log(`Backend listening on http://${HOST}:${PORT}`);
+bootstrap().catch((err) => {
+  logger.error('[SERVER]', err instanceof Error ? err.message : 'Failed to start server');
+  process.exit(1);
 });
