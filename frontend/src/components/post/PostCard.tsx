@@ -68,7 +68,11 @@ export function PostCard({
 
   if (post.deleted) {
     return (
-      <div className="flex gap-3 border-b border-[#EFF3F4] px-4 py-3 text-[14px] text-[#536471]">
+      <div
+        className={`flex gap-3 px-4 py-3 text-[14px] text-[#536471] ${
+          showThreadLine ? '' : 'border-b border-[#EFF3F4]'
+        }`}
+      >
         <div className="flex flex-col items-center">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EFF3F4] text-[#536471]">
             —

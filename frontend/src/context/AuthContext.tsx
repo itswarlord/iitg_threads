@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -33,6 +34,9 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [users, setUsers] = useState<UserDTO[]>(MOCK_USERS);
+  const usersRef = useRef<UserDTO[]>(users);
+  usersRef.current = users;
+
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
     try {
       return window.localStorage.getItem(STORAGE_KEY);
@@ -59,13 +63,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [users, currentUserId],
   );
 
+  const commitUsers = useCallback((nextUsers: UserDTO[]) => {
+    usersRef.current = nextUsers;
+    setUsers(nextUsers);
+  }, []);
+
   const login = useCallback(
     async (username: string, password: string): Promise<UserDTO> => {
       if (!password.trim()) {
         throw new Error('Password is required');
       }
       const normalized = username.trim().toLowerCase().replace(/^@/, '');
-      const matched = users.find(
+      const matched = usersRef.current.find(
         (candidate) =>
           !candidate.isAI &&
           (candidate.username.toLowerCase() === normalized ||
@@ -77,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCurrentUserId(matched.id);
       return matched;
     },
-    [users],
+    [],
   );
 
   const signup = useCallback(
@@ -86,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error('Password must be at least 6 characters');
       }
       const normalized = username.trim().toLowerCase();
-      if (users.some((candidate) => candidate.username.toLowerCase() === normalized)) {
+      if (usersRef.current.some((candidate) => candidate.username.toLowerCase() === normalized)) {
         throw new Error('Username already exists');
       }
       const created: UserDTO = {
@@ -103,87 +112,99 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isFollowing: false,
         createdAt: new Date().toISOString(),
       };
-      setUsers((prev) => [...prev, created]);
+      commitUsers([...usersRef.current, created]);
       setCurrentUserId(created.id);
       return created;
     },
-    [users],
+    [commitUsers],
   );
 
   const loginDemo = useCallback(async (): Promise<UserDTO> => {
     setLoading(true);
     try {
-      const demo = users.find((candidate) => candidate.handle === 'iitg_dev') ?? users[0];
+      const demo =
+        usersRef.current.find((candidate) => candidate.handle === 'iitg_dev') ??
+        usersRef.current[0];
       setCurrentUserId(demo.id);
       return demo;
     } finally {
       setLoading(false);
     }
-  }, [users]);
+  }, []);
 
   const completeOnboarding = useCallback(
     async (input: OnboardingInput): Promise<UserDTO> => {
       if (!currentUserId) throw new Error('Not authenticated');
+      const latestUsers = usersRef.current;
+      const activeUser = latestUsers.find((candidate) => candidate.id === currentUserId);
+      if (!activeUser) throw new Error('User not found');
+
       const handleLower = input.handle.trim().toLowerCase();
-      const collision = users.find(
-        (candidate) => candidate.handle.toLowerCase() === handleLower && candidate.id !== currentUserId,
+      const collision = latestUsers.find(
+        (candidate) =>
+          candidate.handle.toLowerCase() === handleLower && candidate.id !== currentUserId,
       );
       if (collision) {
         throw new Error(`@${handleLower} is already taken`);
       }
 
-      let updatedUser: UserDTO | null = null;
-      const followSet = new Set(input.followUserIds ?? []);
-
-      setUsers((prev) =>
-        prev.map((candidate) => {
-          if (candidate.id === currentUserId) {
-            updatedUser = {
-              ...candidate,
-              name: input.name.trim(),
-              handle: handleLower,
-              bio: input.bio?.trim() ?? '',
-              onboarded: true,
-              followingCount: candidate.followingCount + followSet.size,
-            };
-            return updatedUser;
-          }
-          if (followSet.has(candidate.id) && !candidate.isFollowing) {
-            return {
-              ...candidate,
-              isFollowing: true,
-              followersCount: candidate.followersCount + 1,
-            };
-          }
-          return candidate;
-        }),
+      const followSet = new Set(
+        (input.followUserIds ?? []).filter((id) => id !== currentUserId),
       );
+      const newlyFollowedCount = latestUsers.filter(
+        (candidate) => followSet.has(candidate.id) && !candidate.isFollowing,
+      ).length;
 
-      if (!updatedUser) throw new Error('User not found');
+      const updatedUser: UserDTO = {
+        ...activeUser,
+        name: input.name.trim(),
+        handle: handleLower,
+        bio: input.bio?.trim() ?? '',
+        onboarded: true,
+        followingCount: activeUser.followingCount + newlyFollowedCount,
+      };
+
+      const nextUsers = latestUsers.map((candidate) => {
+        if (candidate.id === currentUserId) {
+          return updatedUser;
+        }
+        if (followSet.has(candidate.id) && !candidate.isFollowing) {
+          return {
+            ...candidate,
+            isFollowing: true,
+            followersCount: candidate.followersCount + 1,
+          };
+        }
+        return candidate;
+      });
+
+      commitUsers(nextUsers);
       return updatedUser;
     },
-    [currentUserId, users],
+    [currentUserId, commitUsers],
   );
 
   const updateProfile = useCallback(
     async (input: UpdateProfileInput): Promise<UserDTO> => {
       if (!currentUserId) throw new Error('Not authenticated');
-      let updated: UserDTO | null = null;
-      setUsers((prev) =>
-        prev.map((candidate) => {
-          if (candidate.id !== currentUserId) return candidate;
-          updated = {
-            ...candidate,
-            ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-            ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
-          };
-          return updated;
-        }),
+      const latestUsers = usersRef.current;
+      const activeUser = latestUsers.find((candidate) => candidate.id === currentUserId);
+      if (!activeUser) throw new Error('User not found');
+
+      const updatedUser: UserDTO = {
+        ...activeUser,
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
+      };
+
+      commitUsers(
+        latestUsers.map((candidate) =>
+          candidate.id === currentUserId ? updatedUser : candidate,
+        ),
       );
-      if (!updated) throw new Error('User not found');
-      return updated;
+      return updatedUser;
     },
-    [currentUserId],
+    [currentUserId, commitUsers],
   );
 
   const toggleFollow = useCallback(
@@ -191,31 +212,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!currentUserId) throw new Error('Please sign in first');
       if (targetUserId === currentUserId) throw new Error('Cannot follow yourself');
 
-      let result = { following: false, followersCount: 0 };
-      setUsers((prev) =>
-        prev.map((candidate) => {
-          if (candidate.id === targetUserId) {
-            const nextFollowing = !candidate.isFollowing;
-            const nextFollowers = Math.max(0, candidate.followersCount + (nextFollowing ? 1 : -1));
-            result = { following: nextFollowing, followersCount: nextFollowers };
-            return {
-              ...candidate,
-              isFollowing: nextFollowing,
-              followersCount: nextFollowers,
-            };
-          }
-          if (candidate.id === currentUserId) {
-            return {
-              ...candidate,
-              followingCount: Math.max(0, candidate.followingCount + (result.following ? 1 : -1)),
-            };
-          }
-          return candidate;
-        }),
-      );
-      return result;
+      const latestUsers = usersRef.current;
+      const targetUser = latestUsers.find((candidate) => candidate.id === targetUserId);
+      if (!targetUser) throw new Error('User not found');
+
+      const nextFollowing = !targetUser.isFollowing;
+      const nextFollowers = Math.max(0, targetUser.followersCount + (nextFollowing ? 1 : -1));
+      const delta = nextFollowing ? 1 : -1;
+
+      const nextUsers = latestUsers.map((candidate) => {
+        if (candidate.id === targetUserId) {
+          return {
+            ...candidate,
+            isFollowing: nextFollowing,
+            followersCount: nextFollowers,
+          };
+        }
+        if (candidate.id === currentUserId) {
+          return {
+            ...candidate,
+            followingCount: Math.max(0, candidate.followingCount + delta),
+          };
+        }
+        return candidate;
+      });
+
+      commitUsers(nextUsers);
+      return { following: nextFollowing, followersCount: nextFollowers };
     },
-    [currentUserId],
+    [currentUserId, commitUsers],
   );
 
   const getUserByHandle = useCallback(

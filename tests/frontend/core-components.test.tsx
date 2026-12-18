@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { RichText } from '../../frontend/src/components/common/RichText';
 import { ToastProvider } from '../../frontend/src/components/common/Toast';
@@ -8,13 +9,14 @@ import { AppShell } from '../../frontend/src/components/layout/AppShell';
 import { PostCard } from '../../frontend/src/components/post/PostCard';
 import { PostComposer } from '../../frontend/src/components/post/PostComposer';
 import { StreamingReplyCard } from '../../frontend/src/components/post/StreamingReplyCard';
-import { AuthProvider } from '../../frontend/src/context/AuthContext';
-import { FeedProvider } from '../../frontend/src/context/FeedContext';
+import { AuthProvider, useAuth } from '../../frontend/src/context/AuthContext';
+import { FeedProvider, useFeed } from '../../frontend/src/context/FeedContext';
 import { useKeyboardShortcuts } from '../../frontend/src/hooks/useKeyboardShortcuts';
 import { MOCK_POSTS } from '../../frontend/src/mocks/seedData';
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
 });
 
 function ShortcutHarness({
@@ -214,5 +216,171 @@ describe('Stage 1 Core Components', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(onRetryAI).toHaveBeenCalledWith(failedPost.id);
+  });
+
+  it('omits bottom hairline border on tombstones when showThreadLine is true', () => {
+    const tombstonePost = MOCK_POSTS.find((p) => p.deleted)!;
+    const { container } = render(
+      <MemoryRouter>
+        <PostCard post={tombstonePost} showThreadLine />
+      </MemoryRouter>,
+    );
+
+    const tombstoneRow = container.firstElementChild as HTMLElement;
+    expect(tombstoneRow.className).not.toContain('border-b');
+    expect(container.querySelector('.bg-\\[\\#CFD9DE\\]')).not.toBeNull();
+  });
+
+  it('supports AuthContext signup, completeOnboarding, updateProfile, and order-independent toggleFollow', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <AuthProvider>{children}</AuthProvider>
+    );
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await result.current.signup('new_student', 'secret123');
+    });
+    expect(result.current.needsOnboarding).toBe(true);
+
+    let onboardedUser;
+    await act(async () => {
+      onboardedUser = await result.current.completeOnboarding({
+        name: 'New Student',
+        handle: 'new_student_99',
+        bio: 'Testing onboarding',
+        followUserIds: ['user-ai-grok'],
+      });
+    });
+    expect(onboardedUser).toMatchObject({
+      name: 'New Student',
+      handle: 'new_student_99',
+      bio: 'Testing onboarding',
+      onboarded: true,
+    });
+    expect(result.current.needsOnboarding).toBe(false);
+
+    let updatedProfile;
+    await act(async () => {
+      updatedProfile = await result.current.updateProfile({
+        name: 'Updated Student',
+        bio: 'Updated bio',
+      });
+    });
+    expect(updatedProfile).toMatchObject({
+      name: 'Updated Student',
+      bio: 'Updated bio',
+    });
+
+    // Switch to seeded demo user (index 4 in MOCK_USERS) and test follow on an earlier user (index 1) and later user (index 7)
+    await act(async () => {
+      await result.current.loginDemo();
+    });
+    const initialFollowingCount = result.current.user!.followingCount;
+
+    let earlierFollow;
+    await act(async () => {
+      earlierFollow = await result.current.toggleFollow('user-ai-gemini');
+    });
+    expect(earlierFollow).toEqual({ following: true, followersCount: 9611 });
+    expect(result.current.user!.followingCount).toBe(initialFollowingCount + 1);
+
+    let laterFollow;
+    await act(async () => {
+      laterFollow = await result.current.toggleFollow('user-quant-daily');
+    });
+    expect(laterFollow).toEqual({ following: true, followersCount: 1931 });
+    expect(result.current.user!.followingCount).toBe(initialFollowingCount + 2);
+
+    // Unfollow both
+    await act(async () => {
+      laterFollow = await result.current.toggleFollow('user-quant-daily');
+    });
+    expect(laterFollow).toEqual({ following: false, followersCount: 1930 });
+    expect(result.current.user!.followingCount).toBe(initialFollowingCount + 1);
+  });
+
+  it('supports FeedContext post creation, reply, interactions, and leaf vs tombstone deletion', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <AuthProvider>
+        <FeedProvider>{children}</FeedProvider>
+      </AuthProvider>
+    );
+
+    const { result } = renderHook(
+      () => ({ auth: useAuth(), feed: useFeed() }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.auth.loginDemo();
+    });
+
+    let rootPostId = '';
+    await act(async () => {
+      const created = await result.current.feed.createPost('Testing FeedContext #vitest');
+      rootPostId = created.id;
+    });
+
+    await act(async () => {
+      await result.current.feed.toggleLike(rootPostId);
+      await result.current.feed.toggleRepost(rootPostId);
+      await result.current.feed.toggleBookmark(rootPostId);
+    });
+
+    const updated = result.current.feed.posts.find((p) => p.id === rootPostId)!;
+    expect(updated.likedByMe).toBe(true);
+    expect(updated.repostedByMe).toBe(true);
+    expect(updated.bookmarkedByMe).toBe(true);
+
+    let replyId = '';
+    await act(async () => {
+      const reply = await result.current.feed.replyToPost(rootPostId, 'Child reply');
+      replyId = reply.id;
+    });
+
+    let deleteRootRes;
+    await act(async () => {
+      deleteRootRes = await result.current.feed.deletePost(rootPostId);
+    });
+    expect(deleteRootRes).toEqual({ deletedId: rootPostId, mode: 'tombstone' });
+
+    let deleteLeafRes;
+    await act(async () => {
+      deleteLeafRes = await result.current.feed.deletePost(replyId);
+    });
+    expect(deleteLeafRes).toEqual({ deletedId: replyId, mode: 'hard' });
+  });
+
+  it('surfaces error toast instead of unhandled rejection on guest actions in AppShell and RightSidebar', async () => {
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuthProvider>
+            <FeedProvider>
+              <AppShell title="Home">
+                <div>Feed content</div>
+              </AppShell>
+            </FeedProvider>
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+
+    // Click Follow button in RightSidebar as unauthenticated guest
+    const followButtons = screen.getAllByRole('button', { name: /^follow$/i });
+    await act(async () => {
+      fireEvent.click(followButtons[0]);
+    });
+    expect(await screen.findByText(/please sign in first/i)).toBeTruthy();
+
+    // Open compose modal and try submitting as guest
+    fireEvent.click(screen.getByRole('button', { name: /new post/i }));
+    const textbox = screen.getByRole('textbox');
+    fireEvent.change(textbox, { target: { value: 'Guest attempt', selectionStart: 13 } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^post$/i }));
+    });
+    expect(await screen.findByText(/please sign in to post/i)).toBeTruthy();
   });
 });

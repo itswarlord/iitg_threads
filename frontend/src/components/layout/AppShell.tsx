@@ -57,9 +57,13 @@ export function AppShell({
   });
 
   const handleModalSubmit = async (content: string) => {
-    await createPost(content);
-    setComposeOpen(false);
-    showToast('Your post was sent', 'success');
+    try {
+      await createPost(content);
+      setComposeOpen(false);
+      showToast('Your post was sent', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
+    }
   };
 
   return (

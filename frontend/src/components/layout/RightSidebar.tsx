@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
 import { AvatarBadge } from '../common/AvatarBadge';
 import { FollowButton } from '../common/FollowButton';
+import { useToast } from '../common/Toast';
 
 interface RightSidebarProps {
   searchInputRef?: RefObject<HTMLInputElement | null>;
@@ -15,6 +16,7 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
   const navigate = useNavigate();
   const { suggestions, toggleFollow } = useAuth();
   const { news, trends } = useFeed();
+  const { showToast } = useToast();
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,7 +127,14 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
                   <FollowButton
                     following={Boolean(candidate.isFollowing)}
                     onToggle={async () => {
-                      await toggleFollow(candidate.id);
+                      try {
+                        await toggleFollow(candidate.id);
+                      } catch (error) {
+                        showToast(
+                          error instanceof Error ? error.message : 'Unable to update follow status',
+                          'error',
+                        );
+                      }
                     }}
                   />
                 </div>
