@@ -3,12 +3,24 @@
   "version": "1.0.0",
   "private": true,
   "description": "Text-based X (Twitter) clone with @grok multi-LLM routing",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
   "scripts": {
-    "dev": "concurrently -n backend,frontend -c blue,green \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
-    "seed": "npm --prefix backend run seed",
-    "build": "npm --prefix frontend run build"
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm --workspace backend run dev\" \"npm --workspace frontend run dev\"",
+    "seed": "npm --workspace backend run seed",
+    "build": "npm --workspace shared run build && npm --workspace backend run build && npm --workspace frontend run build",
+    "typecheck": "npm --workspace shared run typecheck && npm --workspace backend run typecheck && npm --workspace frontend run typecheck",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@types/node": "^22.10.0",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
   }
 }
