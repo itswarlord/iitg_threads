@@ -9,14 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import type { OnboardingInput, UpdateProfileInput, UserDTO } from '@shared';
-import { MOCK_USERS } from '../mocks/seedData';
-
-const STORAGE_KEY = 'x_clone_user_id';
+import { ApiError, apiRequest, getStoredUserId, setStoredUserId } from '../api/client';
 
 interface AuthContextValue {
   user: UserDTO | null;
-  users: UserDTO[];
   suggestions: UserDTO[];
+  initializing: boolean;
   loading: boolean;
   isAuthenticated: boolean;
   needsOnboarding: boolean;
@@ -25,249 +23,212 @@ interface AuthContextValue {
   loginDemo: () => Promise<UserDTO>;
   completeOnboarding: (input: OnboardingInput) => Promise<UserDTO>;
   updateProfile: (input: UpdateProfileInput) => Promise<UserDTO>;
-  toggleFollow: (targetUserId: string) => Promise<{ following: boolean; followersCount: number }>;
-  getUserByHandle: (handle: string) => UserDTO | undefined;
+  toggleFollow: (
+    targetUserId: string,
+    currentFollowing?: boolean,
+  ) => Promise<{ following: boolean; followersCount: number }>;
+  refreshSuggestions: () => Promise<void>;
   logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [users, setUsers] = useState<UserDTO[]>(MOCK_USERS);
-  const usersRef = useRef<UserDTO[]>(users);
-  usersRef.current = users;
-
-  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState<UserDTO | null>(null);
+  const [suggestions, setSuggestions] = useState<UserDTO[]>([]);
+  const [initializing, setInitializing] = useState<boolean>(() => Boolean(getStoredUserId()));
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    try {
-      if (currentUserId) {
-        window.localStorage.setItem(STORAGE_KEY, currentUserId);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage errors in restricted environments
+  const userRef = useRef<UserDTO | null>(user);
+  userRef.current = user;
+  const suggestionsRef = useRef<UserDTO[]>(suggestions);
+  suggestionsRef.current = suggestions;
+
+  const refreshSuggestions = useCallback(async () => {
+    if (!getStoredUserId()) {
+      setSuggestions([]);
+      return;
     }
-  }, [currentUserId]);
-
-  const user = useMemo(
-    () => users.find((candidate) => candidate.id === currentUserId) ?? null,
-    [users, currentUserId],
-  );
-
-  const commitUsers = useCallback((nextUsers: UserDTO[]) => {
-    usersRef.current = nextUsers;
-    setUsers(nextUsers);
+    try {
+      const res = await apiRequest<{ users: UserDTO[] }>('/api/users/suggestions?limit=6');
+      setSuggestions(res.users);
+    } catch {
+      // Suggestions are auxiliary; avoid breaking primary auth flows
+    }
   }, []);
+
+  useEffect(() => {
+    const storedId = getStoredUserId();
+    if (!storedId) {
+      setInitializing(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiRequest<{ user: UserDTO }>('/api/auth/me');
+        if (cancelled) return;
+        setUser(res.user);
+        setStoredUserId(res.user.id);
+        await refreshSuggestions();
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          setStoredUserId(null);
+        }
+        setUser(null);
+        setSuggestions([]);
+      } finally {
+        if (!cancelled) {
+          setInitializing(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSuggestions]);
 
   const login = useCallback(
     async (username: string, password: string): Promise<UserDTO> => {
-      if (!password.trim()) {
-        throw new Error('Password is required');
-      }
-      const normalized = username.trim().toLowerCase().replace(/^@/, '');
-      const matched = usersRef.current.find(
-        (candidate) =>
-          !candidate.isAI &&
-          (candidate.username.toLowerCase() === normalized ||
-            candidate.handle.toLowerCase() === normalized),
-      );
-      if (!matched) {
-        throw new Error('Invalid username or password');
-      }
-      setCurrentUserId(matched.id);
-      return matched;
+      const res = await apiRequest<{ user: UserDTO }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      });
+      setStoredUserId(res.user.id);
+      setUser(res.user);
+      await refreshSuggestions();
+      return res.user;
     },
-    [],
+    [refreshSuggestions],
   );
 
   const signup = useCallback(
     async (username: string, password: string): Promise<UserDTO> => {
-      if (password.length < 6) {
-        throw new Error('Password must be at least 6 characters');
-      }
-      const normalized = username.trim().toLowerCase();
-      if (usersRef.current.some((candidate) => candidate.username.toLowerCase() === normalized)) {
-        throw new Error('Username already exists');
-      }
-      const created: UserDTO = {
-        id: `user-${Date.now()}`,
-        username: normalized,
-        handle: normalized.replace(/[^a-z0-9_]/g, '_').slice(0, 20) || `user_${Date.now()}`,
-        name: username.trim(),
-        bio: '',
-        onboarded: false,
-        isAI: false,
-        followersCount: 0,
-        followingCount: 0,
-        postsCount: 0,
-        isFollowing: false,
-        createdAt: new Date().toISOString(),
-      };
-      commitUsers([...usersRef.current, created]);
-      setCurrentUserId(created.id);
-      return created;
+      const res = await apiRequest<{ user: UserDTO }>('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      });
+      setStoredUserId(res.user.id);
+      setUser(res.user);
+      await refreshSuggestions();
+      return res.user;
     },
-    [commitUsers],
+    [refreshSuggestions],
   );
 
   const loginDemo = useCallback(async (): Promise<UserDTO> => {
     setLoading(true);
     try {
-      const demo =
-        usersRef.current.find((candidate) => candidate.handle === 'iitg_dev') ??
-        usersRef.current[0];
-      setCurrentUserId(demo.id);
-      return demo;
+      return await login('iitg_dev', 'password123');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [login]);
 
   const completeOnboarding = useCallback(
     async (input: OnboardingInput): Promise<UserDTO> => {
-      if (!currentUserId) throw new Error('Not authenticated');
-      const latestUsers = usersRef.current;
-      const activeUser = latestUsers.find((candidate) => candidate.id === currentUserId);
-      if (!activeUser) throw new Error('User not found');
-
-      const handleLower = input.handle.trim().toLowerCase();
-      const collision = latestUsers.find(
-        (candidate) =>
-          candidate.handle.toLowerCase() === handleLower && candidate.id !== currentUserId,
-      );
-      if (collision) {
-        throw new Error(`@${handleLower} is already taken`);
-      }
-
-      const followSet = new Set(
-        (input.followUserIds ?? []).filter((id) => id !== currentUserId),
-      );
-      const newlyFollowedCount = latestUsers.filter(
-        (candidate) => followSet.has(candidate.id) && !candidate.isFollowing,
-      ).length;
-
-      const updatedUser: UserDTO = {
-        ...activeUser,
-        name: input.name.trim(),
-        handle: handleLower,
-        bio: input.bio?.trim() ?? '',
-        onboarded: true,
-        followingCount: activeUser.followingCount + newlyFollowedCount,
-      };
-
-      const nextUsers = latestUsers.map((candidate) => {
-        if (candidate.id === currentUserId) {
-          return updatedUser;
-        }
-        if (followSet.has(candidate.id) && !candidate.isFollowing) {
-          return {
-            ...candidate,
-            isFollowing: true,
-            followersCount: candidate.followersCount + 1,
-          };
-        }
-        return candidate;
+      const res = await apiRequest<{ user: UserDTO }>('/api/users/onboarding', {
+        method: 'PUT',
+        body: JSON.stringify(input),
       });
-
-      commitUsers(nextUsers);
-      return updatedUser;
+      setUser(res.user);
+      await refreshSuggestions();
+      return res.user;
     },
-    [currentUserId, commitUsers],
+    [refreshSuggestions],
   );
 
-  const updateProfile = useCallback(
-    async (input: UpdateProfileInput): Promise<UserDTO> => {
-      if (!currentUserId) throw new Error('Not authenticated');
-      const latestUsers = usersRef.current;
-      const activeUser = latestUsers.find((candidate) => candidate.id === currentUserId);
-      if (!activeUser) throw new Error('User not found');
-
-      const updatedUser: UserDTO = {
-        ...activeUser,
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
-      };
-
-      commitUsers(
-        latestUsers.map((candidate) =>
-          candidate.id === currentUserId ? updatedUser : candidate,
-        ),
-      );
-      return updatedUser;
-    },
-    [currentUserId, commitUsers],
-  );
+  const updateProfile = useCallback(async (input: UpdateProfileInput): Promise<UserDTO> => {
+    const res = await apiRequest<{ user: UserDTO }>('/api/users/profile', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    setUser(res.user);
+    return res.user;
+  }, []);
 
   const toggleFollow = useCallback(
-    async (targetUserId: string): Promise<{ following: boolean; followersCount: number }> => {
-      if (!currentUserId) throw new Error('Please sign in first');
-      if (targetUserId === currentUserId) throw new Error('Cannot follow yourself');
+    async (
+      targetUserId: string,
+      currentFollowing?: boolean,
+    ): Promise<{ following: boolean; followersCount: number }> => {
+      const prevUser = userRef.current;
+      if (!prevUser) throw new Error('Please sign in first');
+      if (targetUserId === prevUser.id) throw new Error('You cannot follow yourself');
 
-      const latestUsers = usersRef.current;
-      const targetUser = latestUsers.find((candidate) => candidate.id === targetUserId);
-      if (!targetUser) throw new Error('User not found');
+      const prevSuggestions = suggestionsRef.current;
+      const inSuggestions = prevSuggestions.find((candidate) => candidate.id === targetUserId);
+      const wasFollowing =
+        currentFollowing !== undefined ? currentFollowing : Boolean(inSuggestions?.isFollowing);
+      const nextFollowing = !wasFollowing;
+      const optimisticDelta = nextFollowing ? 1 : -1;
 
-      const nextFollowing = !targetUser.isFollowing;
-      const nextFollowers = Math.max(0, targetUser.followersCount + (nextFollowing ? 1 : -1));
-      const delta = nextFollowing ? 1 : -1;
+      setUser((prev) =>
+        prev
+          ? { ...prev, followingCount: Math.max(0, prev.followingCount + optimisticDelta) }
+          : prev,
+      );
+      setSuggestions((prev) =>
+        prev.map((candidate) =>
+          candidate.id === targetUserId
+            ? {
+                ...candidate,
+                isFollowing: nextFollowing,
+                followersCount: Math.max(0, candidate.followersCount + optimisticDelta),
+              }
+            : candidate,
+        ),
+      );
 
-      const nextUsers = latestUsers.map((candidate) => {
-        if (candidate.id === targetUserId) {
-          return {
-            ...candidate,
-            isFollowing: nextFollowing,
-            followersCount: nextFollowers,
-          };
-        }
-        if (candidate.id === currentUserId) {
-          return {
-            ...candidate,
-            followingCount: Math.max(0, candidate.followingCount + delta),
-          };
-        }
-        return candidate;
-      });
-
-      commitUsers(nextUsers);
-      return { following: nextFollowing, followersCount: nextFollowers };
+      try {
+        const res = await apiRequest<{ following: boolean; followersCount: number }>(
+          `/api/users/${targetUserId}/follow`,
+          { method: 'POST' },
+        );
+        const actualDelta = (res.following ? 1 : 0) - (wasFollowing ? 1 : 0);
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                followingCount: Math.max(0, prevUser.followingCount + actualDelta),
+              }
+            : prev,
+        );
+        setSuggestions((prev) =>
+          prev.map((candidate) =>
+            candidate.id === targetUserId
+              ? {
+                  ...candidate,
+                  isFollowing: res.following,
+                  followersCount: res.followersCount,
+                }
+              : candidate,
+          ),
+        );
+        return res;
+      } catch (err) {
+        setUser(prevUser);
+        setSuggestions(prevSuggestions);
+        throw err;
+      }
     },
-    [currentUserId, commitUsers],
-  );
-
-  const getUserByHandle = useCallback(
-    (handle: string) => {
-      const normalized = handle.toLowerCase().replace(/^@/, '');
-      return users.find((candidate) => candidate.handle.toLowerCase() === normalized);
-    },
-    [users],
+    [],
   );
 
   const logout = useCallback(() => {
-    setCurrentUserId(null);
+    setStoredUserId(null);
+    setUser(null);
+    setSuggestions([]);
   }, []);
-
-  const suggestions = useMemo(
-    () =>
-      users
-        .filter((candidate) => candidate.id !== currentUserId && !candidate.isFollowing)
-        .slice(0, 5),
-    [users, currentUserId],
-  );
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      users,
       suggestions,
+      initializing,
       loading,
       isAuthenticated: Boolean(user),
       needsOnboarding: Boolean(user && !user.onboarded),
@@ -277,13 +238,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeOnboarding,
       updateProfile,
       toggleFollow,
-      getUserByHandle,
+      refreshSuggestions,
       logout,
     }),
     [
       user,
-      users,
       suggestions,
+      initializing,
       loading,
       login,
       signup,
@@ -291,7 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeOnboarding,
       updateProfile,
       toggleFollow,
-      getUserByHandle,
+      refreshSuggestions,
       logout,
     ],
   );

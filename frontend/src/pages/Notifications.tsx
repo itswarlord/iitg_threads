@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, Heart, MessageCircle, Repeat2, Sparkles, UserPlus } from 'lucide-react';
 import type { NotificationDTO } from '@shared';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { EmptyState } from '../components/common/EmptyState';
+import { useToast } from '../components/common/Toast';
 import { AppShell } from '../components/layout/AppShell';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
@@ -42,11 +44,46 @@ function getNotificationMeta(notification: NotificationDTO, viewerHandle?: strin
 export default function Notifications() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { notifications, unreadNotificationsCount, markNotificationsRead } = useFeed();
+  const {
+    notifications,
+    unreadNotificationsCount,
+    notificationsLoading,
+    loadNotifications,
+    markNotificationsRead,
+  } = useFeed();
+  const { showToast } = useToast();
+
+  useEffect(() => {
+    if (!user) return;
+    void loadNotifications().catch((error) => {
+      showToast(
+        error instanceof Error ? error.message : 'Unable to load notifications',
+        'error',
+      );
+    });
+  }, [user?.id, loadNotifications, showToast]);
+
+  const handleMarkAllRead = async () => {
+    try {
+      await markNotificationsRead();
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : 'Unable to mark notifications read',
+        'error',
+      );
+    }
+  };
 
   const handleNotificationClick = async (notification: NotificationDTO) => {
     if (!notification.read) {
-      await markNotificationsRead([notification.id]);
+      try {
+        await markNotificationsRead([notification.id]);
+      } catch (error) {
+        showToast(
+          error instanceof Error ? error.message : 'Unable to update notification',
+          'error',
+        );
+      }
     }
     if (notification.postId) {
       navigate(`/post/${notification.postId}`);
@@ -67,14 +104,16 @@ export default function Notifications() {
         <button
           type="button"
           disabled={unreadNotificationsCount === 0}
-          onClick={() => void markNotificationsRead()}
+          onClick={() => void handleMarkAllRead()}
           className="rounded-full border border-[#CFD9DE] px-3.5 py-1.5 text-[13px] font-bold text-[#0F1419] transition-colors hover:bg-[#EFF3F4] disabled:opacity-40"
         >
           Mark all read
         </button>
       </div>
 
-      {notifications.length === 0 ? (
+      {notificationsLoading && notifications.length === 0 ? (
+        <div className="p-6 text-center text-[14px] text-[#536471]">Loading notifications…</div>
+      ) : notifications.length === 0 ? (
         <EmptyState
           icon={<Bell className="h-6 w-6 text-[#1D9BF0]" />}
           title="Nothing to see here — yet"

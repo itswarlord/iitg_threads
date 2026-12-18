@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, Cpu, Gauge, ShieldCheck, Sparkles, Zap } from 'lucide-react';
-import type { ProviderHealthDTO, RoutingDecisionDTO } from '@shared';
+import type { PostDTO, ProviderHealthDTO, RoutingDecisionDTO } from '@shared';
 import { AppShell } from '../components/layout/AppShell';
 import { useFeed } from '../context/FeedContext';
 import { formatRelativeTime } from '../utils/format';
@@ -22,7 +22,11 @@ const PRESET_PROMPTS = [
 
 export default function Grok() {
   const navigate = useNavigate();
-  const { telemetry, getPostThread } = useFeed();
+  const { telemetry, postsById, refreshTelemetry } = useFeed();
+
+  useEffect(() => {
+    void refreshTelemetry();
+  }, [refreshTelemetry]);
 
   const [prompt, setPrompt] = useState('');
   const [parentPostId, setParentPostId] = useState('');
@@ -46,8 +50,16 @@ export default function Grok() {
     }
 
     const trimmedParent = parentPostId.trim();
-    const thread = trimmedParent ? getPostThread(trimmedParent) : null;
-    const ancestors = thread?.post ? [...thread.ancestors, thread.post] : [];
+    const ancestors: PostDTO[] = [];
+    const seen = new Set<string>();
+    let cursorId: string | null = trimmedParent || null;
+    while (cursorId && ancestors.length < 30 && !seen.has(cursorId)) {
+      seen.add(cursorId);
+      const item = postsById[cursorId];
+      if (!item) break;
+      ancestors.unshift(item);
+      cursorId = item.parentPostId;
+    }
 
     setDecision(scoreMockRoute(prompt, telemetry.providers, ancestors));
   };

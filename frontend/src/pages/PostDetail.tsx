@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,7 +10,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AITag } from '@shared';
+import type { AITag, PostDTO } from '@shared';
+import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { EmptyState } from '../components/common/EmptyState';
@@ -21,7 +22,6 @@ import { GrokXRayPill } from '../components/post/GrokXRayPill';
 import { PostCard } from '../components/post/PostCard';
 import { PostComposer } from '../components/post/PostComposer';
 import { QuoteModal } from '../components/post/QuoteModal';
-import { StreamingReplyCard, type StreamingMetaPreview } from '../components/post/StreamingReplyCard';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { usePostActions } from '../hooks/usePostActions';
@@ -29,88 +29,88 @@ import { formatCount, formatFullTimestamp } from '../utils/format';
 
 const QUICK_AI_TAGS: AITag[] = ['grok', 'gemini', 'groq', 'openrouter'];
 
-interface MockStreamItem {
-  id: string;
-  triggerTag: AITag;
-  content: string;
-  meta: StreamingMetaPreview;
-}
-
 export default function PostDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { user, users } = useAuth();
-  const { getPostThread, replyToPost, trends } = useFeed();
+  const { user, suggestions } = useAuth();
+  const { postsById, ingestPosts, replyToPost, trends } = useFeed();
   const { showToast } = useToast();
   const actions = usePostActions();
 
   const [externalInsert, setExternalInsert] = useState<{ token: string; seq: number } | null>(null);
   const [confirmDeleteFocal, setConfirmDeleteFocal] = useState(false);
   const [repostMenuOpen, setRepostMenuOpen] = useState(false);
-  const [streamingReplies, setStreamingReplies] = useState<MockStreamItem[]>([]);
-  const timersRef = useRef<number[]>([]);
+
+  const [focalId, setFocalId] = useState<string | null>(null);
+  const [ancestorIds, setAncestorIds] = useState<string[]>([]);
+  const [replyIds, setReplyIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    return () => {
-      for (const timer of timersRef.current) {
-        window.clearTimeout(timer);
-      }
-      timersRef.current = [];
-    };
-  }, []);
+    if (!id) {
+      setLoading(false);
+      setFocalId(null);
+      return;
+    }
 
-  const { post, ancestors, replies } = getPostThread(id);
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const res = await apiRequest<{
+          post: PostDTO;
+          ancestors: PostDTO[];
+          replies: PostDTO[];
+        }>(`/api/posts/${encodeURIComponent(id)}`);
+        if (cancelled) return;
+        ingestPosts([res.post, ...res.ancestors, ...res.replies]);
+        setFocalId(res.post.id);
+        setAncestorIds(res.ancestors.map((a) => a.id));
+        setReplyIds(res.replies.map((r) => r.id));
+      } catch {
+        if (!cancelled) {
+          setFocalId(null);
+          setAncestorIds([]);
+          setReplyIds([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, user?.id, ingestPosts]);
+
+  const post = focalId ? postsById[focalId] ?? null : null;
+  const ancestors = ancestorIds
+    .map((aid) => postsById[aid])
+    .filter((item): item is PostDTO => Boolean(item));
+  const replies = replyIds
+    .map((rid) => postsById[rid])
+    .filter((item): item is PostDTO => Boolean(item));
   const parentPost = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
 
   const triggerTagShortcut = (tag: AITag) => {
     setExternalInsert((prev) => ({ token: `@${tag}`, seq: (prev?.seq ?? 0) + 1 }));
   };
 
-  const handleReplySubmit = async (content: string) => {
-    if (!post) return;
+  const handleReplySubmit = async (content: string): Promise<boolean> => {
+    if (!post) return false;
     try {
-      await replyToPost(post.id, content);
-      showToast('Reply posted', 'success');
-
-      // Preview concurrent Stage 1 streaming cards when AI handles are tagged
-      const stripped = content.replace(/```[\s\S]*?```/g, ' ');
-      const tags = Array.from(
-        new Set(
-          Array.from(stripped.matchAll(/(?:^|\s)@(grok|gemini|groq|openrouter)\b/gi), (m) =>
-            m[1].toLowerCase() as AITag,
-          ),
-        ),
-      ).slice(0, 2);
-
-      if (tags.length > 0) {
-        const items: MockStreamItem[] = tags.map((tag) => ({
-          id: `stream-${Date.now()}-${tag}`,
-          triggerTag: tag,
-          content: `Previewing Stage 1 ${tag} stream across thread context…`,
-          meta: {
-            provider: tag === 'grok' ? 'gemini' : tag,
-            model:
-              tag === 'groq'
-                ? 'llama-3.1-8b-instant'
-                : tag === 'openrouter'
-                  ? 'llama-3.3-70b-instruct:free'
-                  : 'gemini-2.5-flash',
-            category: 'reasoning',
-            routingReason: `Stage 1 preview (${tag})`,
-            stickinessApplied: false,
-            cacheHit: false,
-            fallbackUsed: false,
-            contextTurns: ancestors.length + 1,
-            siblingCount: 0,
-            checkpointMode: 'none',
-          },
-        }));
-        setStreamingReplies(items);
-        const timer = window.setTimeout(() => setStreamingReplies([]), 900);
-        timersRef.current.push(timer);
+      const { post: reply, aiPending } = await replyToPost(post.id, content);
+      setReplyIds((prev) => (prev.includes(reply.id) ? prev : [...prev, reply.id]));
+      if (aiPending.length > 0) {
+        // Task 8B will subscribe to SSE streams for each PendingAIReplyDTO
       }
+      showToast('Reply posted', 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to post reply', 'error');
+      return false;
     }
   };
 
@@ -128,7 +128,16 @@ export default function PostDetail() {
         <h2 className="text-[20px] font-extrabold text-[#0F1419]">Post</h2>
       </div>
 
-      {!post ? (
+      {loading && !post ? (
+        <div className="space-y-3 p-4">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 animate-pulse rounded-full bg-[#EFF3F4]" />
+            <div className="h-4 w-36 animate-pulse rounded bg-[#EFF3F4]" />
+          </div>
+          <div className="h-5 w-full animate-pulse rounded bg-[#EFF3F4]" />
+          <div className="h-5 w-3/4 animate-pulse rounded bg-[#EFF3F4]" />
+        </div>
+      ) : !post ? (
         <EmptyState
           title="Post not found"
           description="This post may have been deleted or the link is incorrect."
@@ -240,7 +249,11 @@ export default function PostDetail() {
 
               {post.repostOf && (
                 <div
-                  onClick={() => !post.repostOf?.deleted && post.repostOf && actions.handleNavigatePost(post.repostOf.id)}
+                  onClick={() =>
+                    !post.repostOf?.deleted &&
+                    post.repostOf &&
+                    actions.handleNavigatePost(post.repostOf.id)
+                  }
                   className="mt-3 cursor-pointer rounded-2xl border border-[#EFF3F4] p-3 hover:bg-[#F7F9F9]"
                 >
                   {post.repostOf.deleted ? (
@@ -390,22 +403,13 @@ export default function PostDetail() {
                 replyToPostId={post.id}
                 authorName={user.name}
                 authorHandle={user.handle}
-                mentionCandidates={users}
+                mentionCandidates={suggestions}
                 trendCandidates={trends}
                 externalInsert={externalInsert}
                 onSubmit={handleReplySubmit}
               />
             </section>
           )}
-
-          {streamingReplies.map((item) => (
-            <StreamingReplyCard
-              key={item.id}
-              triggerTag={item.triggerTag}
-              content={item.content}
-              meta={item.meta}
-            />
-          ))}
 
           <div>
             {replies.map((reply) => (
@@ -433,8 +437,9 @@ export default function PostDetail() {
             confirmLabel="Delete"
             onConfirm={() => {
               setConfirmDeleteFocal(false);
-              actions.handleDelete(post.id);
-              navigate('/home');
+              void actions.handleDelete(post.id).then((ok) => {
+                if (ok) navigate('/home');
+              });
             }}
             onCancel={() => setConfirmDeleteFocal(false)}
           />

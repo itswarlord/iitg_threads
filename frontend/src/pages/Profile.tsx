@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Calendar, Sparkles, X } from 'lucide-react';
-import { updateProfileSchema } from '@shared';
+import { updateProfileSchema, type PostDTO, type UserDTO } from '@shared';
+import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { EmptyState } from '../components/common/EmptyState';
 import { FollowButton } from '../components/common/FollowButton';
@@ -16,27 +17,70 @@ import { usePostActions } from '../hooks/usePostActions';
 export default function Profile() {
   const { handle = '' } = useParams();
   const navigate = useNavigate();
-  const { user, getUserByHandle, toggleFollow, updateProfile } = useAuth();
-  const { getUserPosts, posts } = useFeed();
+  const { user, toggleFollow, updateProfile } = useAuth();
+  const { postsById, ingestPosts } = useFeed();
   const { showToast } = useToast();
   const actions = usePostActions();
 
   const [tab, setTab] = useState<'posts' | 'replies' | 'likes'>('posts');
+  const [profileUser, setProfileUser] = useState<UserDTO | null>(null);
+  const [postIds, setPostIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const profileUser = getUserByHandle(handle);
+  useEffect(() => {
+    const cleanHandle = handle.trim().replace(/^@/, '');
+    if (!cleanHandle) {
+      setProfileUser(null);
+      setPostIds([]);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const res = await apiRequest<{ user: UserDTO; posts: PostDTO[] }>(
+          `/api/users/${encodeURIComponent(cleanHandle)}?tab=${tab}`,
+        );
+        if (cancelled) return;
+        ingestPosts(res.posts);
+        setProfileUser(res.user);
+        setPostIds(res.posts.map((p) => p.id));
+      } catch {
+        if (!cancelled) {
+          setProfileUser(null);
+          setPostIds([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handle, tab, user?.id, ingestPosts]);
+
   const isOwner = Boolean(user && profileUser && user.id === profileUser.id);
-  const tabPosts = profileUser ? getUserPosts(profileUser.handle, tab) : [];
-  const postsById = new Map(posts.map((p) => [p.id, p]));
+  const displayUser = isOwner && user ? { ...profileUser!, ...user } : profileUser;
+
+  const tabPosts = postIds
+    .map((id) => postsById[id])
+    .filter((post): post is PostDTO => Boolean(post && !post.deleted && post.aiStatus !== 'failed'));
 
   const openEditModal = () => {
-    if (!profileUser) return;
-    setEditName(profileUser.name);
-    setEditBio(profileUser.bio);
+    if (!displayUser) return;
+    setEditName(displayUser.name);
+    setEditBio(displayUser.bio);
     setEditError(null);
     setEditOpen(true);
   };
@@ -52,7 +96,8 @@ export default function Profile() {
 
     setSaving(true);
     try {
-      await updateProfile(parsed.data);
+      const updated = await updateProfile(parsed.data);
+      setProfileUser(updated);
       setEditOpen(false);
       showToast('Profile updated', 'success');
     } catch (err) {
@@ -62,15 +107,39 @@ export default function Profile() {
     }
   };
 
-  const joinedLabel = profileUser
-    ? new Date(profileUser.createdAt).toLocaleDateString('en-US', {
+  const handleFollowToggle = async () => {
+    if (!displayUser) return;
+    const prevProfile = displayUser;
+    const wasFollowing = Boolean(prevProfile.isFollowing);
+    const nextFollowing = !wasFollowing;
+    const delta = nextFollowing ? 1 : -1;
+
+    setProfileUser({
+      ...prevProfile,
+      isFollowing: nextFollowing,
+      followersCount: Math.max(0, prevProfile.followersCount + delta),
+    });
+
+    try {
+      const res = await toggleFollow(prevProfile.id, wasFollowing);
+      setProfileUser((curr) =>
+        curr ? { ...curr, isFollowing: res.following, followersCount: res.followersCount } : curr,
+      );
+    } catch (err) {
+      setProfileUser(prevProfile);
+      showToast(err instanceof Error ? err.message : 'Please sign in first', 'error');
+    }
+  };
+
+  const joinedLabel = displayUser
+    ? new Date(displayUser.createdAt).toLocaleDateString('en-US', {
         month: 'long',
         year: 'numeric',
       })
     : '';
 
   return (
-    <AppShell title={profileUser ? profileUser.name : 'Profile'}>
+    <AppShell title={displayUser ? displayUser.name : 'Profile'}>
       <div className="sticky top-0 z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-2.5 backdrop-blur-md">
         <button
           type="button"
@@ -83,21 +152,23 @@ export default function Profile() {
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <h2 className="truncate text-[19px] font-extrabold text-[#0F1419]">
-              {profileUser ? profileUser.name : 'Profile'}
+              {displayUser ? displayUser.name : 'Profile'}
             </h2>
-            {profileUser?.isAI && (
+            {displayUser?.isAI && (
               <span className="rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
                 AI
               </span>
             )}
           </div>
-          {profileUser && (
-            <p className="text-[12px] text-[#536471]">{profileUser.postsCount} posts</p>
+          {displayUser && (
+            <p className="text-[12px] text-[#536471]">{displayUser.postsCount} posts</p>
           )}
         </div>
       </div>
 
-      {!profileUser ? (
+      {loading && !displayUser ? (
+        <div className="p-6 text-center text-[14px] text-[#536471]">Loading profile…</div>
+      ) : !displayUser ? (
         <EmptyState
           title="This account doesn’t exist"
           description="Try searching for another @handle on Explore."
@@ -115,7 +186,7 @@ export default function Profile() {
         <>
           <div
             className={`h-32 w-full ${
-              profileUser.isAI
+              displayUser.isAI
                 ? 'bg-gradient-to-r from-[#E8F5FD] via-[#EFF3F4] to-[#E8F5FD]'
                 : 'bg-[#EFF3F4]'
             }`}
@@ -125,9 +196,9 @@ export default function Profile() {
             <div className="-mt-10 flex items-end justify-between">
               <div className="rounded-full bg-white p-1">
                 <AvatarBadge
-                  name={profileUser.name}
-                  handle={profileUser.handle}
-                  isAI={profileUser.isAI}
+                  name={displayUser.name}
+                  handle={displayUser.handle}
+                  isAI={displayUser.isAI}
                   size="xl"
                 />
               </div>
@@ -143,36 +214,27 @@ export default function Profile() {
               ) : (
                 <FollowButton
                   size="md"
-                  following={Boolean(profileUser.isFollowing)}
-                  onToggle={async () => {
-                    try {
-                      await toggleFollow(profileUser.id);
-                    } catch (err) {
-                      showToast(
-                        err instanceof Error ? err.message : 'Please sign in first',
-                        'error',
-                      );
-                    }
-                  }}
+                  following={Boolean(displayUser.isFollowing)}
+                  onToggle={handleFollowToggle}
                 />
               )}
             </div>
 
             <div className="mt-3">
               <div className="flex items-center gap-1.5">
-                <h1 className="text-[20px] font-extrabold text-[#0F1419]">{profileUser.name}</h1>
-                {profileUser.isAI && (
+                <h1 className="text-[20px] font-extrabold text-[#0F1419]">{displayUser.name}</h1>
+                {displayUser.isAI && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#1D9BF0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
                     <Sparkles className="h-3 w-3" />
                     AI Agent
                   </span>
                 )}
               </div>
-              <div className="text-[15px] text-[#536471]">@{profileUser.handle}</div>
+              <div className="text-[15px] text-[#536471]">@{displayUser.handle}</div>
             </div>
 
-            {profileUser.bio && (
-              <p className="mt-3 text-[15px] leading-snug text-[#0F1419]">{profileUser.bio}</p>
+            {displayUser.bio && (
+              <p className="mt-3 text-[15px] leading-snug text-[#0F1419]">{displayUser.bio}</p>
             )}
 
             <div className="mt-3 flex flex-wrap items-center gap-4 text-[14px] text-[#536471]">
@@ -184,10 +246,10 @@ export default function Profile() {
 
             <div className="mt-3 flex items-center gap-5 text-[14px] text-[#536471]">
               <span>
-                <strong className="text-[#0F1419]">{profileUser.followingCount}</strong> Following
+                <strong className="text-[#0F1419]">{displayUser.followingCount}</strong> Following
               </span>
               <span>
-                <strong className="text-[#0F1419]">{profileUser.followersCount}</strong> Followers
+                <strong className="text-[#0F1419]">{displayUser.followersCount}</strong> Followers
               </span>
             </div>
           </div>
@@ -213,15 +275,17 @@ export default function Profile() {
             })}
           </div>
 
-          {tabPosts.length === 0 ? (
+          {loading ? (
+            <div className="p-6 text-center text-[14px] text-[#536471]">Loading {tab}…</div>
+          ) : tabPosts.length === 0 ? (
             <EmptyState
               title={`No ${tab} yet`}
-              description={`Posts in ${profileUser.name}’s ${tab} tab will show up here.`}
+              description={`Posts in ${displayUser.name}’s ${tab} tab will show up here.`}
             />
           ) : (
             <div>
               {tabPosts.map((post) => {
-                const parent = post.parentPostId ? postsById.get(post.parentPostId) : undefined;
+                const parent = post.parentPostId ? postsById[post.parentPostId] : undefined;
                 return (
                   <PostCard
                     key={post.id}
@@ -311,7 +375,10 @@ export default function Profile() {
                   </div>
 
                   {editError && (
-                    <div role="alert" className="rounded-xl bg-[#F4212E]/10 px-3 py-2 text-[13px] font-medium text-[#F4212E]">
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-[#F4212E]/10 px-3 py-2 text-[13px] font-medium text-[#F4212E]"
+                    >
                       {editError}
                     </div>
                   )}

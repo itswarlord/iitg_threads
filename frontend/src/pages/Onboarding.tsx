@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { onboardingSchema } from '@shared';
@@ -7,18 +7,28 @@ import { useToast } from '../components/common/Toast';
 import { useAuth } from '../context/AuthContext';
 
 export default function Onboarding() {
-  const { user, users, completeOnboarding, logout } = useAuth();
+  const { user, suggestions, completeOnboarding, logout } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [name, setName] = useState(user?.name ?? '');
   const [handle, setHandle] = useState(user?.handle ?? '');
   const [bio, setBio] = useState(user?.bio ?? '');
-  const [selectedFollows, setSelectedFollows] = useState<string[]>(['user-ai-grok']);
+  const [selectedFollows, setSelectedFollows] = useState<string[]>([]);
+  const [preselected, setPreselected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const suggestedAccounts = users.filter((candidate) => candidate.id !== user?.id).slice(0, 6);
+  const suggestedAccounts = suggestions.filter((candidate) => candidate.id !== user?.id).slice(0, 6);
+
+  useEffect(() => {
+    if (preselected || suggestedAccounts.length === 0) return;
+    const grokAccount = suggestedAccounts.find((candidate) => candidate.handle === 'grok');
+    if (grokAccount) {
+      setSelectedFollows([grokAccount.id]);
+    }
+    setPreselected(true);
+  }, [preselected, suggestedAccounts]);
 
   const toggleFollowSelection = (id: string) => {
     setSelectedFollows((prev) =>

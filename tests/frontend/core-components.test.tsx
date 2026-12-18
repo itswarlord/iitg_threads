@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import type { PostDTO, UserDTO } from '@shared';
 import { RichText } from '../../frontend/src/components/common/RichText';
 import { ToastProvider } from '../../frontend/src/components/common/Toast';
 import { AppShell } from '../../frontend/src/components/layout/AppShell';
@@ -17,6 +18,7 @@ import { MOCK_POSTS } from '../../frontend/src/mocks/seedData';
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 function ShortcutHarness({
@@ -231,7 +233,84 @@ describe('Stage 1 Core Components', () => {
     expect(container.querySelector('.bg-\\[\\#CFD9DE\\]')).not.toBeNull();
   });
 
-  it('supports AuthContext signup, completeOnboarding, updateProfile, and order-independent toggleFollow', async () => {
+  it('supports AuthContext signup, completeOnboarding, updateProfile, and toggleFollow via REST API', async () => {
+    const demoUser: UserDTO = {
+      id: 'user-iitg-dev',
+      username: 'iitg_dev',
+      handle: 'iitg_dev',
+      name: 'Aarav Mehta',
+      bio: 'Distributed systems',
+      onboarded: true,
+      isAI: false,
+      followersCount: 412,
+      followingCount: 6,
+      postsCount: 14,
+      createdAt: new Date().toISOString(),
+    };
+    const newUser: UserDTO = {
+      id: 'user-new-1',
+      username: 'new_student',
+      handle: 'new_student',
+      name: 'new_student',
+      bio: '',
+      onboarded: false,
+      isAI: false,
+      followersCount: 0,
+      followingCount: 0,
+      postsCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const suggestionUser: UserDTO = {
+      id: 'user-ai-gemini',
+      username: 'gemini',
+      handle: 'gemini',
+      name: 'Gemini',
+      bio: 'AI',
+      onboarded: true,
+      isAI: true,
+      aiTag: 'gemini',
+      followersCount: 9610,
+      followingCount: 1,
+      postsCount: 205,
+      isFollowing: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    let followed = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/auth/signup')) return jsonRes({ user: newUser }, 201);
+      if (url.includes('/api/users/suggestions')) return jsonRes({ users: [suggestionUser] });
+      if (url.endsWith('/api/users/onboarding')) {
+        return jsonRes({
+          user: {
+            ...newUser,
+            name: 'New Student',
+            handle: 'new_student_99',
+            bio: 'Testing onboarding',
+            onboarded: true,
+          },
+        });
+      }
+      if (url.endsWith('/api/users/profile')) {
+        return jsonRes({
+          user: { ...newUser, name: 'Updated Student', bio: 'Updated bio', onboarded: true },
+        });
+      }
+      if (url.endsWith('/api/auth/login')) return jsonRes({ user: demoUser });
+      if (url.endsWith('/api/users/user-ai-gemini/follow')) {
+        followed = !followed;
+        return jsonRes({ following: followed, followersCount: followed ? 9611 : 9610 });
+      }
+      return jsonRes({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
+    });
+
     const wrapper = ({ children }: { children: ReactNode }) => (
       <AuthProvider>{children}</AuthProvider>
     );
@@ -272,35 +351,98 @@ describe('Stage 1 Core Components', () => {
       bio: 'Updated bio',
     });
 
-    // Switch to seeded demo user (index 4 in MOCK_USERS) and test follow on an earlier user (index 1) and later user (index 7)
     await act(async () => {
       await result.current.loginDemo();
     });
     const initialFollowingCount = result.current.user!.followingCount;
 
-    let earlierFollow;
+    let followRes;
     await act(async () => {
-      earlierFollow = await result.current.toggleFollow('user-ai-gemini');
+      followRes = await result.current.toggleFollow('user-ai-gemini');
     });
-    expect(earlierFollow).toEqual({ following: true, followersCount: 9611 });
+    expect(followRes).toEqual({ following: true, followersCount: 9611 });
     expect(result.current.user!.followingCount).toBe(initialFollowingCount + 1);
 
-    let laterFollow;
     await act(async () => {
-      laterFollow = await result.current.toggleFollow('user-quant-daily');
+      followRes = await result.current.toggleFollow('user-ai-gemini');
     });
-    expect(laterFollow).toEqual({ following: true, followersCount: 1931 });
-    expect(result.current.user!.followingCount).toBe(initialFollowingCount + 2);
-
-    // Unfollow both
-    await act(async () => {
-      laterFollow = await result.current.toggleFollow('user-quant-daily');
-    });
-    expect(laterFollow).toEqual({ following: false, followersCount: 1930 });
-    expect(result.current.user!.followingCount).toBe(initialFollowingCount + 1);
+    expect(followRes).toEqual({ following: false, followersCount: 9610 });
+    expect(result.current.user!.followingCount).toBe(initialFollowingCount);
   });
 
-  it('supports FeedContext post creation, reply, interactions, and leaf vs tombstone deletion', async () => {
+  it('supports FeedContext post creation, reply, interactions, and leaf vs tombstone deletion via REST API', async () => {
+    const demoUser: UserDTO = {
+      id: 'user-iitg-dev',
+      username: 'iitg_dev',
+      handle: 'iitg_dev',
+      name: 'Aarav Mehta',
+      bio: '',
+      onboarded: true,
+      isAI: false,
+      followersCount: 10,
+      followingCount: 2,
+      postsCount: 1,
+      createdAt: new Date().toISOString(),
+    };
+    const rootPost: PostDTO = {
+      id: 'post-new-1',
+      author: { id: demoUser.id, handle: demoUser.handle, name: demoUser.name, isAI: false },
+      content: 'Testing FeedContext #vitest',
+      deleted: false,
+      parentPostId: null,
+      rootPostId: null,
+      repostOf: null,
+      hashtags: ['vitest'],
+      mentions: [],
+      likesCount: 0,
+      repostsCount: 0,
+      repliesCount: 0,
+      bookmarksCount: 0,
+      views: 1,
+      likedByMe: false,
+      repostedByMe: false,
+      bookmarkedByMe: false,
+      aiMeta: null,
+      createdAt: new Date().toISOString(),
+    };
+    const replyPost: PostDTO = {
+      ...rootPost,
+      id: 'post-reply-1',
+      content: 'Child reply',
+      parentPostId: rootPost.id,
+      rootPostId: rootPost.id,
+      hashtags: [],
+    };
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/auth/login')) return jsonRes({ user: demoUser });
+      if (url.includes('/api/users/suggestions')) return jsonRes({ users: [] });
+      if (url.includes('/api/trends')) return jsonRes({ trends: [], news: [] });
+      if (url.endsWith('/api/notifications')) return jsonRes({ notifications: [], unreadCount: 0 });
+      if (url.endsWith('/api/posts') && method === 'POST') {
+        return jsonRes({ post: rootPost, aiPending: [] }, 201);
+      }
+      if (url.endsWith(`/api/posts/${rootPost.id}/like`)) return jsonRes({ liked: true, likesCount: 1 });
+      if (url.endsWith(`/api/posts/${rootPost.id}/repost`)) return jsonRes({ reposted: true, repostsCount: 1 });
+      if (url.endsWith(`/api/posts/${rootPost.id}/bookmark`)) return jsonRes({ bookmarked: true, bookmarksCount: 1 });
+      if (url.endsWith(`/api/posts/${rootPost.id}/reply`)) return jsonRes({ post: replyPost, aiPending: [] }, 201);
+      if (url.endsWith(`/api/posts/${rootPost.id}`) && method === 'DELETE') {
+        return jsonRes({ deletedId: rootPost.id, mode: 'tombstone' });
+      }
+      if (url.endsWith(`/api/posts/${replyPost.id}`) && method === 'DELETE') {
+        return jsonRes({ deletedId: replyPost.id, mode: 'hard' });
+      }
+      return jsonRes({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
+    });
+
     const wrapper = ({ children }: { children: ReactNode }) => (
       <AuthProvider>
         <FeedProvider>{children}</FeedProvider>
@@ -319,7 +461,7 @@ describe('Stage 1 Core Components', () => {
     let rootPostId = '';
     await act(async () => {
       const created = await result.current.feed.createPost('Testing FeedContext #vitest');
-      rootPostId = created.id;
+      rootPostId = created.post.id;
     });
 
     await act(async () => {
@@ -328,7 +470,7 @@ describe('Stage 1 Core Components', () => {
       await result.current.feed.toggleBookmark(rootPostId);
     });
 
-    const updated = result.current.feed.posts.find((p) => p.id === rootPostId)!;
+    const updated = result.current.feed.postsById[rootPostId]!;
     expect(updated.likedByMe).toBe(true);
     expect(updated.repostedByMe).toBe(true);
     expect(updated.bookmarkedByMe).toBe(true);
@@ -336,7 +478,7 @@ describe('Stage 1 Core Components', () => {
     let replyId = '';
     await act(async () => {
       const reply = await result.current.feed.replyToPost(rootPostId, 'Child reply');
-      replyId = reply.id;
+      replyId = reply.post.id;
     });
 
     let deleteRootRes;
@@ -344,15 +486,24 @@ describe('Stage 1 Core Components', () => {
       deleteRootRes = await result.current.feed.deletePost(rootPostId);
     });
     expect(deleteRootRes).toEqual({ deletedId: rootPostId, mode: 'tombstone' });
+    expect(result.current.feed.postsById[rootPostId].deleted).toBe(true);
 
     let deleteLeafRes;
     await act(async () => {
       deleteLeafRes = await result.current.feed.deletePost(replyId);
     });
     expect(deleteLeafRes).toEqual({ deletedId: replyId, mode: 'hard' });
+    expect(result.current.feed.postsById[replyId]).toBeUndefined();
   });
 
-  it('surfaces error toast instead of unhandled rejection on guest actions in AppShell and RightSidebar', async () => {
+  it('surfaces error toast and preserves typed draft when AppShell guest submission fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ trends: [], news: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
     render(
       <MemoryRouter>
         <ToastProvider>
@@ -367,20 +518,14 @@ describe('Stage 1 Core Components', () => {
       </MemoryRouter>,
     );
 
-    // Click Follow button in RightSidebar as unauthenticated guest
-    const followButtons = screen.getAllByRole('button', { name: /^follow$/i });
-    await act(async () => {
-      fireEvent.click(followButtons[0]);
-    });
-    expect(await screen.findByText(/please sign in first/i)).toBeTruthy();
-
     // Open compose modal and try submitting as guest
     fireEvent.click(screen.getByRole('button', { name: /new post/i }));
-    const textbox = screen.getByRole('textbox');
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(textbox, { target: { value: 'Guest attempt', selectionStart: 13 } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^post$/i }));
     });
     expect(await screen.findByText(/please sign in to post/i)).toBeTruthy();
+    expect(textbox.value).toBe('Guest attempt');
   });
 });

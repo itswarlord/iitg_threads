@@ -136,7 +136,7 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
                     following={Boolean(candidate.isFollowing)}
                     onToggle={async () => {
                       try {
-                        await toggleFollow(candidate.id);
+                        await toggleFollow(candidate.id, Boolean(candidate.isFollowing));
                       } catch (error) {
                         showToast(
                           error instanceof Error ? error.message : 'Unable to update follow status',

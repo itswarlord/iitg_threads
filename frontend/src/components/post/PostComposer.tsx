@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { PostDTO, TrendDTO, UserDTO } from '@shared';
-import { MOCK_TRENDS, MOCK_USERS } from '../../mocks/seedData';
+import type { PostDTO, TrendDTO, UserSummaryDTO } from '@shared';
 import { formatRelativeTime } from '../../utils/format';
 import { AvatarBadge } from '../common/AvatarBadge';
 
 const MAX_CHARS = 280;
 const AI_PRIORITY = ['grok', 'groq', 'gemini', 'openrouter'];
+
+const DEFAULT_AI_CANDIDATES: UserSummaryDTO[] = [
+  { id: 'ai-grok', handle: 'grok', name: 'Grok', isAI: true, aiTag: 'grok' },
+  { id: 'ai-groq', handle: 'groq', name: 'Groq', isAI: true, aiTag: 'groq' },
+  { id: 'ai-gemini', handle: 'gemini', name: 'Gemini', isAI: true, aiTag: 'gemini' },
+  { id: 'ai-openrouter', handle: 'openrouter', name: 'OpenRouter', isAI: true, aiTag: 'openrouter' },
+];
 
 interface PostComposerProps {
   placeholder?: string;
@@ -14,8 +20,8 @@ interface PostComposerProps {
   replyToPostId?: string;
   quotedPost?: PostDTO | null;
   initialValue?: string;
-  onSubmit: (content: string) => Promise<void> | void;
-  mentionCandidates?: UserDTO[];
+  onSubmit: (content: string) => Promise<boolean | void> | boolean | void;
+  mentionCandidates?: UserSummaryDTO[];
   trendCandidates?: TrendDTO[];
   authorName?: string;
   authorHandle?: string;
@@ -48,10 +54,10 @@ export function PostComposer({
   quotedPost,
   initialValue = '',
   onSubmit,
-  mentionCandidates = MOCK_USERS,
-  trendCandidates = MOCK_TRENDS,
-  authorName = 'Aarav Mehta',
-  authorHandle = 'iitg_dev',
+  mentionCandidates = [],
+  trendCandidates = [],
+  authorName = 'Guest',
+  authorHandle = 'guest',
   autoFocus = false,
   compact = false,
   externalInsert = null,
@@ -93,7 +99,14 @@ export function PostComposer({
   const suggestions = useMemo(() => {
     if (!trigger) return [];
     if (trigger.mode === '@') {
-      const sorted = [...mentionCandidates].sort((a, b) => {
+      const mergedMap = new Map<string, UserSummaryDTO>();
+      for (const candidate of DEFAULT_AI_CANDIDATES) {
+        mergedMap.set(candidate.handle.toLowerCase(), candidate);
+      }
+      for (const candidate of mentionCandidates) {
+        mergedMap.set(candidate.handle.toLowerCase(), candidate);
+      }
+      const sorted = Array.from(mergedMap.values()).sort((a, b) => {
         const aRank = AI_PRIORITY.indexOf(a.handle.toLowerCase());
         const bRank = AI_PRIORITY.indexOf(b.handle.toLowerCase());
         if (aRank !== -1 && bRank !== -1) return aRank - bRank;
@@ -200,10 +213,14 @@ export function PostComposer({
     if (!canSubmit) return;
     setSubmitting(true);
     try {
-      await onSubmit(content.trim());
-      setContent('');
-      setCaret(0);
-      setActiveIndex(0);
+      const result = await onSubmit(content.trim());
+      if (result !== false) {
+        setContent('');
+        setCaret(0);
+        setActiveIndex(0);
+      }
+    } catch {
+      // Preserve draft when submission fails; caller handles error toast
     } finally {
       setSubmitting(false);
     }

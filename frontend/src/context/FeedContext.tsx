@@ -2,7 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -10,486 +12,594 @@ import type {
   GrokTelemetryDTO,
   NewsItemDTO,
   NotificationDTO,
+  PendingAIReplyDTO,
   PostDTO,
   TrendDTO,
-  UserDTO,
 } from '@shared';
-import {
-  MOCK_NEWS,
-  MOCK_NOTIFICATIONS,
-  MOCK_POSTS,
-  MOCK_TELEMETRY,
-  MOCK_TRENDS,
-} from '../mocks/seedData';
+import { apiRequest } from '../api/client';
 import { useAuth } from './AuthContext';
 
+export interface PostCreateResult {
+  post: PostDTO;
+  aiPending: PendingAIReplyDTO[];
+}
+
 interface FeedContextValue {
-  posts: PostDTO[];
+  postsById: Record<string, PostDTO>;
+  feedPosts: PostDTO[];
+  feedTab: 'foryou' | 'following';
+  feedNextCursor: string | null;
+  feedLoading: boolean;
+  feedLoadingMore: boolean;
+  bookmarks: PostDTO[];
+  bookmarksLoading: boolean;
   trends: TrendDTO[];
   news: NewsItemDTO[];
   notifications: NotificationDTO[];
   unreadNotificationsCount: number;
+  notificationsLoading: boolean;
   telemetry: GrokTelemetryDTO;
-  getFeedPosts: (tab: 'foryou' | 'following') => PostDTO[];
-  getPostThread: (postId: string) => {
-    post: PostDTO | null;
-    ancestors: PostDTO[];
-    replies: PostDTO[];
-  };
-  getUserPosts: (handle: string, tab: 'posts' | 'replies' | 'likes') => PostDTO[];
-  getBookmarks: () => PostDTO[];
-  searchAll: (query: string, type?: 'all' | 'users' | 'posts') => {
-    users: UserDTO[];
-    posts: PostDTO[];
-  };
-  createPost: (content: string, repostOfId?: string) => Promise<PostDTO>;
-  replyToPost: (parentPostId: string, content: string) => Promise<PostDTO>;
+  ingestPosts: (items: PostDTO[]) => void;
+  loadFeed: (tab: 'foryou' | 'following') => Promise<PostDTO[]>;
+  loadMoreFeed: () => Promise<void>;
+  pollNewPostsCount: (tab: 'foryou' | 'following', sinceIso: string) => Promise<number>;
+  loadBookmarks: () => Promise<void>;
+  refreshTrends: () => Promise<void>;
+  loadNotifications: () => Promise<void>;
+  markNotificationsRead: (ids?: string[]) => Promise<void>;
+  createPost: (content: string, repostOfId?: string) => Promise<PostCreateResult>;
+  replyToPost: (parentPostId: string, content: string) => Promise<PostCreateResult>;
   deletePost: (postId: string) => Promise<{ deletedId: string; mode: 'hard' | 'tombstone' }>;
   toggleLike: (postId: string) => Promise<void>;
   toggleRepost: (postId: string) => Promise<void>;
   toggleBookmark: (postId: string) => Promise<void>;
-  markNotificationsRead: (ids?: string[]) => Promise<void>;
-  retryFailedAI: (postId: string) => Promise<void>;
+  retryFailedAI: (postId: string) => Promise<PendingAIReplyDTO | null>;
+  refreshTelemetry: () => Promise<void>;
 }
+
+const EMPTY_TELEMETRY: GrokTelemetryDTO = {
+  providers: [
+    {
+      provider: 'gemini',
+      configured: false,
+      circuitState: 'CLOSED',
+      cooldownRemainingSec: 0,
+      avgLatencyMs: 0,
+      totalCalls: 0,
+      fallbackCount: 0,
+    },
+    {
+      provider: 'groq',
+      configured: false,
+      circuitState: 'CLOSED',
+      cooldownRemainingSec: 0,
+      avgLatencyMs: 0,
+      totalCalls: 0,
+      fallbackCount: 0,
+    },
+    {
+      provider: 'openrouter',
+      configured: false,
+      circuitState: 'CLOSED',
+      cooldownRemainingSec: 0,
+      avgLatencyMs: 0,
+      totalCalls: 0,
+      fallbackCount: 0,
+    },
+  ],
+  totalAIReplies: 0,
+  cacheHits: 0,
+  tokensSavedEstimate: 0,
+  routingSplit: { gemini: 0, groq: 0, openrouter: 0 },
+  recentDecisions: [],
+};
 
 const FeedContext = createContext<FeedContextValue | null>(null);
 
-function extractEntities(content: string): { hashtags: string[]; mentions: string[] } {
-  const withoutCode = content.replace(/```[\s\S]*?```/g, ' ');
-  const hashtags = Array.from(
-    new Set(
-      Array.from(withoutCode.matchAll(/(?:^|[^a-zA-Z0-9_])#([a-zA-Z0-9_]+)/g), (m) =>
-        m[1].toLowerCase(),
-      ),
-    ),
-  );
-  const mentions = Array.from(
-    new Set(
-      Array.from(withoutCode.matchAll(/(?:^|[^a-zA-Z0-9_])@([a-zA-Z0-9_]+)/g), (m) =>
-        m[1].toLowerCase(),
-      ),
-    ),
-  );
-  return { hashtags, mentions };
-}
-
-function computeGravityScore(post: PostDTO): number {
-  const ageHours = Math.max(0, (Date.now() - new Date(post.createdAt).getTime()) / 3_600_000);
-  const engagement = post.likesCount * 2 + post.repostsCount * 3 + post.repliesCount * 4 + 1;
-  return engagement / Math.pow(ageHours + 2, 1.5);
+function makeTombstone(post: PostDTO): PostDTO {
+  return {
+    ...post,
+    author: null,
+    content: '',
+    deleted: true,
+    hashtags: [],
+    mentions: [],
+    likesCount: 0,
+    repostsCount: 0,
+    bookmarksCount: 0,
+    likedByMe: false,
+    repostedByMe: false,
+    bookmarkedByMe: false,
+  };
 }
 
 export function FeedProvider({ children }: { children: ReactNode }) {
-  const { user, users } = useAuth();
-  const [posts, setPosts] = useState<PostDTO[]>(MOCK_POSTS);
-  const [notifications, setNotifications] = useState<NotificationDTO[]>(MOCK_NOTIFICATIONS);
-  const [trends] = useState<TrendDTO[]>(MOCK_TRENDS);
-  const [news] = useState<NewsItemDTO[]>(MOCK_NEWS);
-  const [telemetry] = useState<GrokTelemetryDTO>(MOCK_TELEMETRY);
+  const { user } = useAuth();
 
-  const visibleFilter = useCallback(
-    (post: PostDTO) => {
-      if (post.deleted) return false;
-      if (post.aiStatus === 'failed') {
-        return Boolean(user && post.aiFailure?.triggerAuthorId === user.id);
+  const [postsById, setPostsById] = useState<Record<string, PostDTO>>({});
+  const postsByIdRef = useRef(postsById);
+  postsByIdRef.current = postsById;
+
+  const [feedTab, setFeedTab] = useState<'foryou' | 'following'>('foryou');
+  const [feedIds, setFeedIds] = useState<string[]>([]);
+  const [feedNextCursor, setFeedNextCursor] = useState<string | null>(null);
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+
+  const [bookmarkIds, setBookmarkIds] = useState<string[]>([]);
+  const bookmarkIdsRef = useRef(bookmarkIds);
+  bookmarkIdsRef.current = bookmarkIds;
+  const [bookmarksLoading, setBookmarksLoading] = useState(false);
+
+  const [trends, setTrends] = useState<TrendDTO[]>([]);
+  const [news, setNews] = useState<NewsItemDTO[]>([]);
+
+  const [notifications, setNotifications] = useState<NotificationDTO[]>([]);
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const unreadRef = useRef(unreadNotificationsCount);
+  unreadRef.current = unreadNotificationsCount;
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+
+  const [telemetry, setTelemetry] = useState<GrokTelemetryDTO>(EMPTY_TELEMETRY);
+
+  const feedReqSeq = useRef(0);
+
+  const ingestPosts = useCallback((items: PostDTO[]) => {
+    if (items.length === 0) return;
+    const next = { ...postsByIdRef.current };
+    for (const item of items) {
+      next[item.id] = item;
+      if (item.repostOf) {
+        next[item.repostOf.id] = next[item.repostOf.id] ?? item.repostOf;
       }
-      return true;
+    }
+    postsByIdRef.current = next;
+    setPostsById(next);
+  }, []);
+
+  const refreshTrends = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ trends: TrendDTO[]; news: NewsItemDTO[] }>(
+        '/api/trends?limit=8',
+      );
+      setTrends(res.trends);
+      setNews(res.news);
+    } catch {
+      // Trends are non-blocking
+    }
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    if (!user) return;
+    setNotificationsLoading(true);
+    try {
+      const res = await apiRequest<{
+        notifications: NotificationDTO[];
+        unreadCount: number;
+      }>('/api/notifications');
+      setNotifications(res.notifications);
+      setUnreadNotificationsCount(res.unreadCount);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, [user]);
+
+  const refreshTelemetry = useCallback(async () => {
+    try {
+      const res = await apiRequest<GrokTelemetryDTO>('/api/grok/telemetry');
+      setTelemetry(res);
+    } catch {
+      // Stage 4 telemetry endpoint may not be mounted yet in Stage 2+3
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTrends();
+  }, [refreshTrends]);
+
+  useEffect(() => {
+    if (!user) {
+      setFeedIds([]);
+      setFeedNextCursor(null);
+      setBookmarkIds([]);
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      return;
+    }
+    if (user.onboarded) {
+      void loadNotifications().catch(() => {});
+    }
+  }, [user?.id, user?.onboarded, loadNotifications]);
+
+  const loadFeed = useCallback(
+    async (tab: 'foryou' | 'following'): Promise<PostDTO[]> => {
+      if (!user) return [];
+      const seq = ++feedReqSeq.current;
+      setFeedTab(tab);
+      setFeedLoading(true);
+      try {
+        const res = await apiRequest<{ posts: PostDTO[]; nextCursor: string | null }>(
+          `/api/posts/feed?tab=${tab}&limit=20`,
+        );
+        if (seq !== feedReqSeq.current) return res.posts;
+        ingestPosts(res.posts);
+        setFeedIds(res.posts.map((p) => p.id));
+        setFeedNextCursor(res.nextCursor);
+        return res.posts;
+      } finally {
+        if (seq === feedReqSeq.current) {
+          setFeedLoading(false);
+        }
+      }
+    },
+    [user, ingestPosts],
+  );
+
+  const loadMoreFeed = useCallback(async () => {
+    if (!user || !feedNextCursor || feedLoadingMore) return;
+    const seq = feedReqSeq.current;
+    setFeedLoadingMore(true);
+    try {
+      const res = await apiRequest<{ posts: PostDTO[]; nextCursor: string | null }>(
+        `/api/posts/feed?tab=${feedTab}&cursor=${encodeURIComponent(feedNextCursor)}&limit=20`,
+      );
+      if (seq !== feedReqSeq.current) return;
+      ingestPosts(res.posts);
+      setFeedIds((prev) => {
+        const seen = new Set(prev);
+        const added = res.posts.map((p) => p.id).filter((id) => !seen.has(id));
+        return [...prev, ...added];
+      });
+      setFeedNextCursor(res.nextCursor);
+    } finally {
+      if (seq === feedReqSeq.current) {
+        setFeedLoadingMore(false);
+      }
+    }
+  }, [user, feedTab, feedNextCursor, feedLoadingMore, ingestPosts]);
+
+  const pollNewPostsCount = useCallback(
+    async (tab: 'foryou' | 'following', sinceIso: string): Promise<number> => {
+      if (!user || !sinceIso) return 0;
+      const res = await apiRequest<{ newCount?: number }>(
+        `/api/posts/feed?tab=${tab}&since=${encodeURIComponent(sinceIso)}`,
+      );
+      return res.newCount ?? 0;
     },
     [user],
   );
 
-  const getFeedPosts = useCallback(
-    (tab: 'foryou' | 'following'): PostDTO[] => {
-      const rootPosts = posts.filter(
-        (post) => post.parentPostId === null && !post.deleted && post.aiStatus !== 'failed',
-      );
-      if (tab === 'following') {
-        const followedHandles = new Set(
-          users.filter((candidate) => candidate.isFollowing).map((candidate) => candidate.handle),
-        );
-        if (user) followedHandles.add(user.handle);
-        return rootPosts
-          .filter((post) => post.author && followedHandles.has(post.author.handle))
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      }
-      return [...rootPosts].sort((a, b) => computeGravityScore(b) - computeGravityScore(a));
-    },
-    [posts, users, user],
-  );
-
-  const getPostThread = useCallback(
-    (postId: string) => {
-      const byId = new Map(posts.map((p) => [p.id, p]));
-      const focal = byId.get(postId) ?? null;
-      if (!focal) {
-        return { post: null, ancestors: [], replies: [] };
-      }
-
-      const ancestors: PostDTO[] = [];
-      const seen = new Set<string>([focal.id]);
-      let cursorId = focal.parentPostId;
-
-      while (cursorId && ancestors.length < 30 && !seen.has(cursorId)) {
-        seen.add(cursorId);
-        const parent = byId.get(cursorId);
-        if (!parent) break;
-        ancestors.unshift(parent);
-        cursorId = parent.parentPostId;
-      }
-
-      const replies = posts
-        .filter((candidate) => {
-          if (candidate.parentPostId !== focal.id) return false;
-          if (candidate.aiStatus === 'failed') {
-            return Boolean(user && candidate.aiFailure?.triggerAuthorId === user.id);
-          }
-          return true;
-        })
-        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-
-      return { post: focal, ancestors, replies };
-    },
-    [posts, user],
-  );
-
-  const getUserPosts = useCallback(
-    (handle: string, tab: 'posts' | 'replies' | 'likes'): PostDTO[] => {
-      const normalized = handle.toLowerCase().replace(/^@/, '');
-      if (tab === 'likes') {
-        return posts
-          .filter((post) => visibleFilter(post) && post.aiStatus !== 'failed' && post.likedByMe)
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      }
-      return posts
-        .filter((post) => {
-          if (!visibleFilter(post) || post.aiStatus === 'failed') return false;
-          if (post.author?.handle.toLowerCase() !== normalized) return false;
-          return tab === 'posts' ? post.parentPostId === null : post.parentPostId !== null;
-        })
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    },
-    [posts, visibleFilter],
-  );
-
-  const getBookmarks = useCallback(() => {
-    return posts
-      .filter((post) => !post.deleted && post.aiStatus !== 'failed' && post.bookmarkedByMe)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [posts]);
-
-  const searchAll = useCallback(
-    (query: string, type: 'all' | 'users' | 'posts' = 'all') => {
-      const q = query.trim().toLowerCase();
-      if (!q) return { users: [], posts: [] };
-
-      const matchedUsers =
-        type === 'posts'
-          ? []
-          : users.filter(
-              (candidate) =>
-                candidate.handle.toLowerCase().includes(q) ||
-                candidate.name.toLowerCase().includes(q) ||
-                candidate.bio.toLowerCase().includes(q),
-            );
-
-      const qTag = q.startsWith('#') ? q.slice(1) : q;
-      const matchedPosts =
-        type === 'users'
-          ? []
-          : posts.filter(
-              (post) =>
-                !post.deleted &&
-                post.aiStatus !== 'failed' &&
-                (post.content.toLowerCase().includes(q) ||
-                  post.hashtags.some((tag) => tag.toLowerCase().includes(qTag)) ||
-                  post.author?.handle.toLowerCase().includes(q.replace(/^@/, ''))),
-            );
-
-      return { users: matchedUsers, posts: matchedPosts };
-    },
-    [users, posts],
-  );
+  const loadBookmarks = useCallback(async () => {
+    if (!user) return;
+    setBookmarksLoading(true);
+    try {
+      const res = await apiRequest<{ posts: PostDTO[] }>('/api/bookmarks');
+      ingestPosts(res.posts);
+      setBookmarkIds(res.posts.map((p) => p.id));
+    } finally {
+      setBookmarksLoading(false);
+    }
+  }, [user, ingestPosts]);
 
   const createPost = useCallback(
-    async (content: string, repostOfId?: string): Promise<PostDTO> => {
+    async (content: string, repostOfId?: string): Promise<PostCreateResult> => {
       if (!user) throw new Error('Please sign in to post');
-      const trimmed = content.trim();
-      if (!trimmed || trimmed.length > 280) {
-        throw new Error('Post must be between 1 and 280 characters');
+      const body: { content: string; repostOfId?: string } = { content: content.trim() };
+      if (repostOfId) body.repostOfId = repostOfId;
+
+      const res = await apiRequest<PostCreateResult>('/api/posts', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      ingestPosts([res.post]);
+      setFeedIds((prev) => (prev.includes(res.post.id) ? prev : [res.post.id, ...prev]));
+      if (res.post.hashtags.length > 0) {
+        void refreshTrends();
       }
-
-      const { hashtags, mentions } = extractEntities(trimmed);
-      const quoted = repostOfId ? posts.find((p) => p.id === repostOfId && !p.deleted) ?? null : null;
-
-      const newPost: PostDTO = {
-        id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        author: {
-          id: user.id,
-          handle: user.handle,
-          name: user.name,
-          isAI: user.isAI,
-          ...(user.aiTag ? { aiTag: user.aiTag } : {}),
-        },
-        content: trimmed,
-        deleted: false,
-        parentPostId: null,
-        rootPostId: null,
-        repostOf: quoted,
-        hashtags,
-        mentions,
-        likesCount: 0,
-        repostsCount: 0,
-        repliesCount: 0,
-        bookmarksCount: 0,
-        views: 1,
-        likedByMe: false,
-        repostedByMe: false,
-        bookmarkedByMe: false,
-        aiMeta: null,
-        createdAt: new Date().toISOString(),
-      };
-
-      setPosts((prev) => [newPost, ...prev]);
-      return newPost;
+      return res;
     },
-    [user, posts],
+    [user, ingestPosts, refreshTrends],
   );
 
   const replyToPost = useCallback(
-    async (parentPostId: string, content: string): Promise<PostDTO> => {
+    async (parentPostId: string, content: string): Promise<PostCreateResult> => {
       if (!user) throw new Error('Please sign in to reply');
-      const parent = posts.find((p) => p.id === parentPostId);
-      if (!parent || parent.deleted || parent.aiStatus === 'failed') {
-        throw new Error('Parent post unavailable');
+      const res = await apiRequest<PostCreateResult>(`/api/posts/${parentPostId}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ content: content.trim() }),
+      });
+      ingestPosts([res.post]);
+      const parent = postsByIdRef.current[parentPostId];
+      if (parent) {
+        const nextParent = { ...parent, repliesCount: parent.repliesCount + 1 };
+        postsByIdRef.current = { ...postsByIdRef.current, [parentPostId]: nextParent };
+        setPostsById((prev) =>
+          prev[parentPostId]
+            ? { ...prev, [parentPostId]: { ...prev[parentPostId], repliesCount: prev[parentPostId].repliesCount + 1 } }
+            : prev,
+        );
       }
-      const trimmed = content.trim();
-      if (!trimmed || trimmed.length > 280) {
-        throw new Error('Reply must be between 1 and 280 characters');
-      }
-
-      const { hashtags, mentions } = extractEntities(trimmed);
-      const reply: PostDTO = {
-        id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        author: {
-          id: user.id,
-          handle: user.handle,
-          name: user.name,
-          isAI: user.isAI,
-        },
-        content: trimmed,
-        deleted: false,
-        parentPostId: parent.id,
-        rootPostId: parent.rootPostId ?? parent.id,
-        repostOf: null,
-        hashtags,
-        mentions,
-        likesCount: 0,
-        repostsCount: 0,
-        repliesCount: 0,
-        bookmarksCount: 0,
-        views: 1,
-        likedByMe: false,
-        repostedByMe: false,
-        bookmarkedByMe: false,
-        aiMeta: null,
-        createdAt: new Date().toISOString(),
-      };
-
-      setPosts((prev) =>
-        [reply, ...prev].map((item) =>
-          item.id === parent.id ? { ...item, repliesCount: item.repliesCount + 1 } : item,
-        ),
-      );
-      return reply;
+      return res;
     },
-    [user, posts],
+    [user, ingestPosts],
   );
 
   const deletePost = useCallback(
     async (postId: string): Promise<{ deletedId: string; mode: 'hard' | 'tombstone' }> => {
-      const target = posts.find((p) => p.id === postId);
-      if (!target) throw new Error('Post not found');
-      if (!user || target.author?.id !== user.id) {
-        throw new Error('Not authorized to delete this post');
-      }
-
-      const hasActiveChildren = posts.some(
-        (p) => p.parentPostId === postId && p.aiStatus !== 'failed',
+      const target = postsByIdRef.current[postId];
+      const res = await apiRequest<{ deletedId: string; mode: 'hard' | 'tombstone' }>(
+        `/api/posts/${postId}`,
+        { method: 'DELETE' },
       );
-      const hasActiveQuotes = posts.some((p) => p.repostOf?.id === postId && !p.deleted);
 
-      if (hasActiveChildren || hasActiveQuotes) {
-        setPosts((prev) =>
-          prev
-            .filter((p) => !(p.parentPostId === postId && p.aiStatus === 'failed'))
-            .map((p) => {
-              if (p.id === postId) {
-                return {
-                  ...p,
-                  author: null,
-                  content: '',
-                  deleted: true,
-                  hashtags: [],
-                  mentions: [],
-                  likesCount: 0,
-                  repostsCount: 0,
-                  bookmarksCount: 0,
-                  likedByMe: false,
-                  repostedByMe: false,
-                  bookmarkedByMe: false,
-                };
-              }
-              return p;
-            }),
-        );
-        return { deletedId: postId, mode: 'tombstone' };
-      }
+      setFeedIds((prev) => prev.filter((id) => id !== postId));
+      setBookmarkIds((prev) => prev.filter((id) => id !== postId));
 
-      setPosts((prev) => {
-        const filtered = prev.filter(
-          (p) => p.id !== postId && !(p.parentPostId === postId && p.aiStatus === 'failed'),
-        );
-        if (!target.parentPostId) return filtered;
-        return filtered.map((p) =>
-          p.id === target.parentPostId
-            ? { ...p, repliesCount: Math.max(0, p.repliesCount - 1) }
-            : p,
-        );
-      });
-      return { deletedId: postId, mode: 'hard' };
+      const applyDelete = (source: Record<string, PostDTO>): Record<string, PostDTO> => {
+        const next = { ...source };
+        if (res.mode === 'tombstone') {
+          if (next[postId]) {
+            next[postId] = makeTombstone(next[postId]);
+          }
+          for (const [key, item] of Object.entries(next)) {
+            if (item.repostOf?.id === postId) {
+              next[key] = { ...item, repostOf: makeTombstone(item.repostOf) };
+            }
+          }
+        } else {
+          delete next[postId];
+          const parentId = target?.parentPostId;
+          if (parentId && next[parentId]) {
+            next[parentId] = {
+              ...next[parentId],
+              repliesCount: Math.max(0, next[parentId].repliesCount - 1),
+            };
+          }
+        }
+        return next;
+      };
+
+      postsByIdRef.current = applyDelete(postsByIdRef.current);
+      setPostsById((prev) => applyDelete(prev));
+
+      return res;
     },
-    [posts, user],
+    [],
   );
 
-  const toggleLike = useCallback(async (postId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const likedByMe = !post.likedByMe;
-        return {
-          ...post,
-          likedByMe,
-          likesCount: Math.max(0, post.likesCount + (likedByMe ? 1 : -1)),
-        };
-      }),
-    );
-  }, []);
+  const optimisticTogglePost = useCallback(
+    async <
+      B extends 'likedByMe' | 'repostedByMe' | 'bookmarkedByMe',
+      C extends 'likesCount' | 'repostsCount' | 'bookmarksCount',
+    >(
+      postId: string,
+      endpoint: 'like' | 'repost' | 'bookmark',
+      boolField: B,
+      countField: C,
+      readResponse: (raw: Record<string, unknown>) => { active: boolean; count: number },
+    ) => {
+      const prevPost = postsByIdRef.current[postId];
+      const prevBookmarks = bookmarkIdsRef.current;
+      if (!prevPost) return;
 
-  const toggleRepost = useCallback(async (postId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const repostedByMe = !post.repostedByMe;
-        return {
-          ...post,
-          repostedByMe,
-          repostsCount: Math.max(0, post.repostsCount + (repostedByMe ? 1 : -1)),
-        };
-      }),
-    );
-  }, []);
+      const prevActive = prevPost[boolField];
+      const prevCount = prevPost[countField];
+      const nextActive = !prevActive;
+      const nextCount = Math.max(0, prevCount + (nextActive ? 1 : -1));
 
-  const toggleBookmark = useCallback(async (postId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const bookmarkedByMe = !post.bookmarkedByMe;
+      const patchPost = (
+        source: Record<string, PostDTO>,
+        activeVal: PostDTO[B],
+        countVal: PostDTO[C],
+      ): Record<string, PostDTO> => {
+        const current = source[postId];
+        if (!current) return source;
         return {
-          ...post,
-          bookmarkedByMe,
-          bookmarksCount: Math.max(0, post.bookmarksCount + (bookmarkedByMe ? 1 : -1)),
+          ...source,
+          [postId]: {
+            ...current,
+            [boolField]: activeVal,
+            [countField]: countVal,
+          },
         };
-      }),
-    );
-  }, []);
+      };
+
+      postsByIdRef.current = patchPost(
+        postsByIdRef.current,
+        nextActive as PostDTO[B],
+        nextCount as PostDTO[C],
+      );
+      setPostsById((prev) => patchPost(prev, nextActive as PostDTO[B], nextCount as PostDTO[C]));
+
+      if (endpoint === 'bookmark') {
+        const nextBookmarks = nextActive
+          ? prevBookmarks.includes(postId)
+            ? prevBookmarks
+            : [postId, ...prevBookmarks]
+          : prevBookmarks.filter((id) => id !== postId);
+        bookmarkIdsRef.current = nextBookmarks;
+        setBookmarkIds(nextBookmarks);
+      }
+
+      try {
+        const raw = await apiRequest<Record<string, unknown>>(`/api/posts/${postId}/${endpoint}`, {
+          method: 'POST',
+        });
+        const { active, count } = readResponse(raw);
+        postsByIdRef.current = patchPost(
+          postsByIdRef.current,
+          active as PostDTO[B],
+          count as PostDTO[C],
+        );
+        setPostsById((prev) => patchPost(prev, active as PostDTO[B], count as PostDTO[C]));
+        if (endpoint === 'bookmark') {
+          setBookmarkIds((prev) => {
+            const updated = active
+              ? prev.includes(postId)
+                ? prev
+                : [postId, ...prev]
+              : prev.filter((id) => id !== postId);
+            bookmarkIdsRef.current = updated;
+            return updated;
+          });
+        }
+      } catch (err) {
+        postsByIdRef.current = patchPost(postsByIdRef.current, prevActive, prevCount);
+        setPostsById((prev) => patchPost(prev, prevActive, prevCount));
+        if (endpoint === 'bookmark') {
+          bookmarkIdsRef.current = prevBookmarks;
+          setBookmarkIds(prevBookmarks);
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
+  const toggleLike = useCallback(
+    (postId: string) =>
+      optimisticTogglePost(postId, 'like', 'likedByMe', 'likesCount', (raw) => ({
+        active: Boolean(raw.liked),
+        count: Number(raw.likesCount ?? 0),
+      })),
+    [optimisticTogglePost],
+  );
+
+  const toggleRepost = useCallback(
+    (postId: string) =>
+      optimisticTogglePost(postId, 'repost', 'repostedByMe', 'repostsCount', (raw) => ({
+        active: Boolean(raw.reposted),
+        count: Number(raw.repostsCount ?? 0),
+      })),
+    [optimisticTogglePost],
+  );
+
+  const toggleBookmark = useCallback(
+    (postId: string) =>
+      optimisticTogglePost(postId, 'bookmark', 'bookmarkedByMe', 'bookmarksCount', (raw) => ({
+        active: Boolean(raw.bookmarked),
+        count: Number(raw.bookmarksCount ?? 0),
+      })),
+    [optimisticTogglePost],
+  );
 
   const markNotificationsRead = useCallback(async (ids?: string[]) => {
+    const prevNotifications = notificationsRef.current;
+    const prevUnread = unreadRef.current;
     const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+
     setNotifications((prev) =>
       prev.map((item) => (!idSet || idSet.has(item.id) ? { ...item, read: true } : item)),
     );
+    setUnreadNotificationsCount((prev) => {
+      if (!idSet) return 0;
+      const markedNow = prevNotifications.filter((n) => idSet.has(n.id) && !n.read).length;
+      return Math.max(0, prev - markedNow);
+    });
+
+    try {
+      const res = await apiRequest<{ unreadCount: number }>('/api/notifications/read', {
+        method: 'POST',
+        body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+      });
+      setUnreadNotificationsCount(res.unreadCount);
+    } catch (err) {
+      setNotifications(prevNotifications);
+      setUnreadNotificationsCount(prevUnread);
+      throw err;
+    }
   }, []);
 
-  const retryFailedAI = useCallback(async (postId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId || post.aiStatus !== 'failed') return post;
-        return {
-          ...post,
-          content:
-            'Retried via Groq fallback: Redis circuit breaker recovered cleanly and resumed streaming without dropping thread context.',
-          aiStatus: 'ok',
-          aiFailure: null,
-          aiMeta: {
-            triggerTag: post.aiFailure?.triggerTag ?? 'grok',
-            providerUsed: 'groq',
-            modelUsed: 'llama-3.3-70b-versatile',
-            category: 'reasoning',
-            routingReason: 'Retry fallback -> groq (reason)',
-            stickinessApplied: false,
-            fallbackUsed: true,
-            fallbackChain: ['gemini', 'groq', 'openrouter'],
-            contextTurns: 2,
-            siblingCount: 1,
-            checkpointMode: 'none',
-            contextChars: 680,
-            promptTokens: 170,
-            completionTokens: 48,
-            latencyMs: 410,
-            cacheHit: false,
-          },
-        };
-      }),
+  const retryFailedAI = useCallback(async (postId: string): Promise<PendingAIReplyDTO | null> => {
+    const res = await apiRequest<{ aiPending?: PendingAIReplyDTO }>(
+      `/api/posts/${postId}/retry-ai`,
+      { method: 'POST' },
     );
+    return res.aiPending ?? null;
   }, []);
 
-  const unreadNotificationsCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications],
+  const feedPosts = useMemo(
+    () =>
+      feedIds
+        .map((id) => postsById[id])
+        .filter((post): post is PostDTO => Boolean(post && !post.deleted && post.aiStatus !== 'failed')),
+    [feedIds, postsById],
+  );
+
+  const bookmarks = useMemo(
+    () =>
+      bookmarkIds
+        .map((id) => postsById[id])
+        .filter((post): post is PostDTO => Boolean(post && !post.deleted && post.aiStatus !== 'failed')),
+    [bookmarkIds, postsById],
   );
 
   const value = useMemo<FeedContextValue>(
     () => ({
-      posts,
+      postsById,
+      feedPosts,
+      feedTab,
+      feedNextCursor,
+      feedLoading,
+      feedLoadingMore,
+      bookmarks,
+      bookmarksLoading,
       trends,
       news,
       notifications,
       unreadNotificationsCount,
+      notificationsLoading,
       telemetry,
-      getFeedPosts,
-      getPostThread,
-      getUserPosts,
-      getBookmarks,
-      searchAll,
+      ingestPosts,
+      loadFeed,
+      loadMoreFeed,
+      pollNewPostsCount,
+      loadBookmarks,
+      refreshTrends,
+      loadNotifications,
+      markNotificationsRead,
       createPost,
       replyToPost,
       deletePost,
       toggleLike,
       toggleRepost,
       toggleBookmark,
-      markNotificationsRead,
       retryFailedAI,
+      refreshTelemetry,
     }),
     [
-      posts,
+      postsById,
+      feedPosts,
+      feedTab,
+      feedNextCursor,
+      feedLoading,
+      feedLoadingMore,
+      bookmarks,
+      bookmarksLoading,
       trends,
       news,
       notifications,
       unreadNotificationsCount,
+      notificationsLoading,
       telemetry,
-      getFeedPosts,
-      getPostThread,
-      getUserPosts,
-      getBookmarks,
-      searchAll,
+      ingestPosts,
+      loadFeed,
+      loadMoreFeed,
+      pollNewPostsCount,
+      loadBookmarks,
+      refreshTrends,
+      loadNotifications,
+      markNotificationsRead,
       createPost,
       replyToPost,
       deletePost,
       toggleLike,
       toggleRepost,
       toggleBookmark,
-      markNotificationsRead,
       retryFailedAI,
+      refreshTelemetry,
     ],
   );
 
