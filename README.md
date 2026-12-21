@@ -16,13 +16,16 @@ npm run dev            # frontend :5173, backend :5000
 Demo account: `@iitg_dev` / `password123` (or click **Fill Demo Account** on `/auth`).  
 Seeded AI accounts: `@grok` (auto-router), `@gemini`, `@groq` (direct Groq API), `@openrouter`.
 
-## Docker
+## Docker (Single Command)
+
+Starts MongoDB, Redis, auto-seeds the database (idempotent), waits for backend `/api/health`, then starts the frontend:
 
 ```bash
-cp .env.example .env
-docker compose up -d --build
-docker compose exec backend npm run seed
+npm run start:docker          # prompts locally for optional LLM keys if .env is missing, then runs docker compose up --build
+docker compose up --build     # direct non-interactive command (.env is optional; defaults work without it)
 ```
+
+Pass extra Compose flags through `npm run start:docker` (e.g. `npm run start:docker -- -d`). API keys entered in the prompt are hidden while typing and written only to your gitignored `.env`.
 
 Stop Redis to test fail-open fallback:
 ```bash

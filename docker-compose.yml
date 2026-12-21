@@ -33,10 +33,12 @@ services:
       dockerfile: backend/Dockerfile
     container_name: x_clone_backend
     restart: unless-stopped
+    command: ["sh", "-c", "npm run seed && npm --workspace backend run dev"]
     ports:
       - "${PORT:-5000}:5000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       HOST: 0.0.0.0
       PORT: 5000
@@ -46,6 +48,12 @@ services:
       - ./shared:/app/shared
       - ./backend:/app/backend
       - /app/node_modules
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     depends_on:
       mongo:
         condition: service_healthy
@@ -61,7 +69,8 @@ services:
     ports:
       - "5173:5173"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       VITE_API_TARGET: http://backend:5000
     volumes:
@@ -69,7 +78,8 @@ services:
       - ./frontend:/app/frontend
       - /app/node_modules
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   mongo_data:
