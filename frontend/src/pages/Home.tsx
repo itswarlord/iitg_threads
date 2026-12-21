@@ -31,6 +31,14 @@ export default function Home() {
 
   const sinceRef = useRef<string>(new Date().toISOString());
 
+  // For You is gravity-ranked, so the newest post may not be loaded[0].
+  const latestCreatedAt = (items: Array<{ createdAt: string }>): string => {
+    if (items.length === 0) return new Date().toISOString();
+    return items.reduce((latest, item) =>
+      Date.parse(item.createdAt) > Date.parse(latest) ? item.createdAt : latest,
+    items[0].createdAt);
+  };
+
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -38,7 +46,7 @@ export default function Home() {
       try {
         const loaded = await loadFeed(tab);
         if (!cancelled) {
-          sinceRef.current = loaded[0]?.createdAt ?? new Date().toISOString();
+          sinceRef.current = latestCreatedAt(loaded);
         }
       } catch (error) {
         if (!cancelled) {
@@ -79,7 +87,7 @@ export default function Home() {
     clearPending();
     try {
       const loaded = await loadFeed(tab);
-      sinceRef.current = loaded[0]?.createdAt ?? new Date().toISOString();
+      sinceRef.current = latestCreatedAt(loaded);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to refresh feed', 'error');

@@ -71,7 +71,7 @@ export default function Profile() {
   }, [handle, tab, user?.id, ingestPosts]);
 
   const isOwner = Boolean(user && profileUser && user.id === profileUser.id);
-  const displayUser = isOwner && user ? { ...profileUser!, ...user } : profileUser;
+  const displayUser = isOwner && user ? { ...user, ...profileUser! } : profileUser;
 
   const tabPosts = postIds
     .map((id) => postsById[id])
