@@ -2,13 +2,16 @@
   "name": "x-clone-backend",
   "version": "1.0.0",
   "private": true,
-  "main": "src/server.js",
+  "main": "dist/server.js",
   "scripts": {
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
+    "dev": "tsx watch --tsconfig tsconfig.dev.json src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -b ../shared && tsc",
+    "typecheck": "tsc -b ../shared && tsc --noEmit",
     "seed": "node seed.js"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -16,6 +19,8 @@
     "redis": "^4.7.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.9"
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6"
   }
 }

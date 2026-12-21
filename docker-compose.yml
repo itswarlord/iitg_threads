@@ -29,8 +29,8 @@ services:
 
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: x_clone_backend
     restart: unless-stopped
     ports:
@@ -43,7 +43,8 @@ services:
       MONGODB_URI: mongodb://mongo:27017/x_clone
       REDIS_URL: redis://redis:6379
     volumes:
-      - ./backend:/app
+      - ./shared:/app/shared
+      - ./backend:/app/backend
       - /app/node_modules
     depends_on:
       mongo:
@@ -53,8 +54,8 @@ services:
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
     container_name: x_clone_frontend
     restart: unless-stopped
     ports:
@@ -64,7 +65,8 @@ services:
     environment:
       VITE_API_TARGET: http://backend:5000
     volumes:
-      - ./frontend:/app
+      - ./shared:/app/shared
+      - ./frontend:/app/frontend
       - /app/node_modules
     depends_on:
       - backend

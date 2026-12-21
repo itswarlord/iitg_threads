@@ -1,14 +1,12 @@
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+const path = require('node:path');
 
-async function seed() {
-  // Stage 3: connect to MongoDB (process.env.MONGODB_URI), seed accounts/posts/trends idempotently, and disconnect.
-  console.log('Seed script stub ready. MONGODB_URI configured:', Boolean(process.env.MONGODB_URI));
-}
+process.env.TSX_TSCONFIG_PATH = path.resolve(__dirname, 'tsconfig.dev.json');
+require('tsx/cjs');
+const { runSeed } = require('./src/seed.ts');
 
-seed()
+runSeed()
   .then(() => process.exit(0))
   .catch((err) => {
-    console.error('Seed failed:', err);
+    console.error('[SEED] Failed:', err);
     process.exit(1);
   });
