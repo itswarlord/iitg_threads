@@ -533,6 +533,105 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     const grokMain = await screen.findByRole('main');
     expect((await within(grokMain).findAllByText('Grok')).length).toBeGreaterThan(0);
     expect(await within(grokMain).findByText(/deterministic multi-llm auto-router/i)).toBeTruthy();
+    // AI profiles default to Replies tab rather than an empty Posts tab
+    expect(await within(grokMain).findByText(/single-probe lock key/i)).toBeTruthy();
+    expect(within(grokMain).queryByText(/no posts yet/i)).toBeNull();
+
+    // Manual click on Posts still works
+    fireEvent.click(within(grokMain).getByRole('button', { name: /^posts$/i }));
+    expect(await within(grokMain).findByText(/no posts yet/i)).toBeTruthy();
+  });
+
+  it('increments focal repliesCount by +2 when two parallel AI replies finish in the same tick', async () => {
+    const baseFetch = setupMockApi();
+    const focal = MOCK_POSTS.find((p) => p.id === 'post-thread-1')!;
+    const initialReplies = focal.repliesCount;
+
+    let releaseBoth!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseBoth = resolve;
+    });
+
+    const encoder = new TextEncoder();
+    const makeStreamRes = (replyId: string, content: string) => {
+      const donePost: PostDTO = {
+        ...focal,
+        id: replyId,
+        author: MOCK_USERS.find((u) => u.handle === 'grok')!,
+        content,
+        parentPostId: focal.id,
+        rootPostId: focal.id,
+        repliesCount: 0,
+        likesCount: 0,
+        repostsCount: 0,
+        bookmarksCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          void gate.then(() => {
+            controller.enqueue(
+              encoder.encode(`event: done\ndata: ${JSON.stringify({ post: donePost })}\n\n`),
+            );
+            controller.close();
+          });
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const origImpl = baseFetch.getMockImplementation()!;
+    baseFetch.mockImplementation(async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      if (rawUrl.includes('/api/posts/pend-1/stream')) {
+        return makeStreamRes('ai-reply-1', 'Parallel reply one');
+      }
+      if (rawUrl.includes('/api/posts/pend-2/stream')) {
+        return makeStreamRes('ai-reply-2', 'Parallel reply two');
+      }
+      return origImpl(input, init);
+    });
+
+    window.localStorage.setItem('x_clone_user_id', 'user-iitg-dev');
+    window.history.pushState(
+      {
+        usr: {
+          aiPending: [
+            { pendingId: 'pend-1', targetPostId: focal.id, triggerTag: 'grok' },
+            { pendingId: 'pend-2', targetPostId: focal.id, triggerTag: 'gemini' },
+          ],
+        },
+      },
+      '',
+      `/post/${focal.id}`,
+    );
+    render(<App />);
+
+    const main = await screen.findByRole('main');
+    await waitFor(() => {
+      expect(within(main).getByRole('button', { name: `Reply (${initialReplies})` })).toBeTruthy();
+    });
+
+    // Wait for both SSE fetch requests to be initiated, then resolve both in the same tick.
+    await waitFor(() => {
+      const streamCalls = baseFetch.mock.calls.filter(([url]) =>
+        (typeof url === 'string' ? url : url.toString()).includes('/stream'),
+      );
+      expect(streamCalls.length).toBe(2);
+    });
+
+    await act(async () => {
+      releaseBoth();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(await within(main).findByText('Parallel reply one')).toBeTruthy();
+    expect(await within(main).findByText('Parallel reply two')).toBeTruthy();
+    const repliesLabel = within(main).getByText(/^Replies$/i).parentElement!;
+    expect(repliesLabel.textContent).toContain(`${initialReplies + 2}`);
   });
 
   it('renders Grok Command Center health, aggregates, recent decisions, refresh, and live Test Router', async () => {

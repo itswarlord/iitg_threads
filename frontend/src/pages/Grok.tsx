@@ -84,7 +84,7 @@ export default function Grok() {
 
   return (
     <AppShell title="Grok Command Center">
-      <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 flex items-center gap-2 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
         <Sparkles className="h-5 w-5 text-[#1D9BF0]" />
         <div>
           <h2 className="text-[20px] font-extrabold text-[#0F1419]">Grok Command Center</h2>

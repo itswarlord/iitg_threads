@@ -94,7 +94,7 @@ export default function Notifications() {
 
   return (
     <AppShell title="Notifications">
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 flex items-center justify-between border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
         <div>
           <h2 className="text-[20px] font-extrabold text-[#0F1419]">Notifications</h2>
           {unreadNotificationsCount > 0 && (

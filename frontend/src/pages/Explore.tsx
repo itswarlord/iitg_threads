@@ -126,7 +126,7 @@ export default function Explore() {
 
   return (
     <AppShell title="Explore">
-      <div className="sticky top-0 z-10 border-b border-[#EFF3F4] bg-white/90 px-4 pt-3 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 border-b border-[#EFF3F4] bg-white/90 px-4 pt-3 backdrop-blur-md md:top-0">
         <form
           onSubmit={(e) => {
             e.preventDefault();

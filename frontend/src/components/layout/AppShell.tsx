@@ -58,9 +58,14 @@ export function AppShell({
 
   const handleModalSubmit = async (content: string): Promise<boolean> => {
     try {
-      await createPost(content);
+      const { post, aiPending } = await createPost(content);
       setComposeOpen(false);
-      showToast('Your post was sent', 'success');
+      if (aiPending.length > 0) {
+        showToast('Post sent — streaming AI reply…', 'info');
+        navigate(`/post/${post.id}`, { state: { aiPending } });
+      } else {
+        showToast('Your post was sent', 'success');
+      }
       return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
@@ -74,12 +79,13 @@ export function AppShell({
         <LeftSidebar onComposeClick={() => setComposeOpen(true)} />
 
         <main className="min-h-screen w-full max-w-[600px] border-x border-[#EFF3F4] pb-16 md:pb-0">
-          <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:hidden">
+          <header className="sticky top-0 z-20 flex h-[57px] items-center gap-3 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:hidden">
             {user ? (
               <button
                 type="button"
                 onClick={() => navigate(`/profile/${user.handle}`)}
                 aria-label="Open profile"
+                className="flex shrink-0"
               >
                 <AvatarBadge name={user.name} handle={user.handle} size="sm" />
               </button>

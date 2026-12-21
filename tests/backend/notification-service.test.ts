@@ -55,6 +55,21 @@ describe('backend/src/services/notification.service.ts', () => {
     });
   });
 
+  it('swallows persistence errors and logs a warning without failing callers', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockNotif.create.mockRejectedValueOnce(new Error('db write failed'));
+
+    await expect(
+      createNotification({ recipientId: 'u1', actorId: 'u2', type: 'like', postId: 'p1' }),
+    ).resolves.toBeUndefined();
+
+    expect(warnSpy).toHaveBeenCalledWith('[ERROR] Failed to create notification', {
+      type: 'like',
+      error: 'db write failed',
+    });
+    warnSpy.mockRestore();
+  });
+
   it('clamps limit, skips unpopulated actors, formats deleted previews, and truncates long previews', async () => {
     const createdAt = new Date('2026-01-01T00:00:00.000Z');
     mockNotif.find.mockResolvedValueOnce([

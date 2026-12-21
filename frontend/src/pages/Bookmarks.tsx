@@ -24,7 +24,7 @@ export default function Bookmarks() {
 
   return (
     <AppShell title="Bookmarks">
-      <div className="sticky top-0 z-10 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
         <h2 className="text-[20px] font-extrabold text-[#0F1419]">Bookmarks</h2>
         <p className="text-[13px] text-[#536471]">
           {user ? `@${user.handle} · ` : ''}

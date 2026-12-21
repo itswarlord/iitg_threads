@@ -51,6 +51,8 @@ export default function PostDetail() {
   const [pendingReplies, setPendingReplies] = useState<PendingAIReplyDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const consumedLocationKeyRef = useRef<string | null>(null);
+  const postsByIdRef = useRef(postsById);
+  postsByIdRef.current = postsById;
 
   const addPendingReplies = useCallback((items: PendingAIReplyDTO[]) => {
     if (items.length === 0) return;
@@ -132,16 +134,26 @@ export default function PostDetail() {
 
   const { streamsById } = useSSE(pendingReplies, {
     onDone: (pending, donePost) => {
-      const prevExisting = postsById[donePost.id];
-      const focalPost = focalId ? postsById[focalId] : null;
+      const prevExisting = postsByIdRef.current[donePost.id];
+      const focalPost = focalId ? postsByIdRef.current[focalId] : null;
       const shouldIncrementFocal =
         donePost.parentPostId === id &&
         Boolean(focalPost) &&
         (!prevExisting || prevExisting.aiStatus === 'failed');
 
       if (shouldIncrementFocal && focalPost) {
-        ingestPosts([donePost, { ...focalPost, repliesCount: focalPost.repliesCount + 1 }]);
+        const nextFocal = { ...focalPost, repliesCount: focalPost.repliesCount + 1 };
+        postsByIdRef.current = {
+          ...postsByIdRef.current,
+          [donePost.id]: donePost,
+          [nextFocal.id]: nextFocal,
+        };
+        ingestPosts([donePost, nextFocal]);
       } else {
+        postsByIdRef.current = {
+          ...postsByIdRef.current,
+          [donePost.id]: donePost,
+        };
         ingestPosts([donePost]);
       }
 
@@ -268,7 +280,7 @@ export default function PostDetail() {
 
   return (
     <AppShell title="Post">
-      <div className="sticky top-0 z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
         <button
           type="button"
           onClick={() => navigate(-1)}

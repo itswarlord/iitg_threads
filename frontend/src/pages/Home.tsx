@@ -119,7 +119,7 @@ export default function Home() {
       }}
       onEscapeShortcut={() => setFocusedIndex(null)}
     >
-      <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-[#EFF3F4] bg-white/90 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 grid grid-cols-2 border-b border-[#EFF3F4] bg-white/90 backdrop-blur-md md:top-0">
         {(['foryou', 'following'] as const).map((key) => {
           const active = tab === key;
           return (
