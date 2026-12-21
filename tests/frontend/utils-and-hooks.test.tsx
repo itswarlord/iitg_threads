@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PostDTO } from '@shared';
+import { useDebounce } from '../../frontend/src/hooks/useDebounce';
+import { useKeyboardShortcuts } from '../../frontend/src/hooks/useKeyboardShortcuts';
+import { usePolling } from '../../frontend/src/hooks/usePolling';
+import {
+  formatCount,
+  formatFullTimestamp,
+  formatRelativeTime,
+  getAvatarColors,
+  getInitials,
+} from '../../frontend/src/utils/format';
+import { isSafeHttpUrl, tokenizeText } from '../../frontend/src/utils/tokenizer';
+
+const mockNavigate = vi.fn();
+const mockShowToast = vi.fn();
+const mockFeed = {
+  toggleLike: vi.fn(async () => {}),
+  toggleRepost: vi.fn(async () => {}),
+  toggleBookmark: vi.fn(async () => {}),
+  deletePost: vi.fn(async () => {}),
+  retryFailedAI: vi.fn(async () => ({ pendingId: 'p1', parentPostId: 'parent1', triggerTag: 'grok' })),
+};
+let mockUser: { id: string; handle: string } | null = null;
+
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+}));
+
+vi.mock('../../frontend/src/components/common/Toast', () => ({
+  useToast: () => ({ showToast: mockShowToast }),
+}));
+
+vi.mock('../../frontend/src/context/AuthContext', () => ({
+  useAuth: () => ({ user: mockUser }),
+}));
+
+vi.mock('../../frontend/src/context/FeedContext', () => ({
+  useFeed: () => mockFeed,
+}));
+
+import { usePostActions } from '../../frontend/src/hooks/usePostActions';
+
+function makePost(authorId: string): PostDTO {
+  return {
+    id: 'post-1',
+    author: { id: authorId, handle: 'owner', name: 'Owner', isAI: false },
+    content: 'hello',
+    deleted: false,
+    parentPostId: null,
+    rootPostId: null,
+    repostOf: null,
+    hashtags: [],
+    mentions: [],
+    likesCount: 0,
+    repostsCount: 0,
+    repliesCount: 0,
+    bookmarksCount: 0,
+    views: 0,
+    likedByMe: false,
+    repostedByMe: false,
+    bookmarkedByMe: false,
+    aiFailure: null,
+    aiMeta: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+describe('frontend/src/utils/format.ts', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('formats relative and full timestamps across units and years', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-15T12:00:00.000Z'));
+
+    expect(formatRelativeTime('2026-06-15T12:00:05.000Z')).toBe('1s');
+    expect(formatRelativeTime('2026-06-15T11:59:30.000Z')).toBe('30s');
+    expect(formatRelativeTime('2026-06-15T11:55:00.000Z')).toBe('5m');
+    expect(formatRelativeTime('2026-06-15T09:00:00.000Z')).toBe('3h');
+    expect(formatRelativeTime('2026-06-12T12:00:00.000Z')).toBe('3d');
+    expect(formatRelativeTime('2026-01-10T12:00:00.000Z')).toBe('Jan 10');
+    expect(formatRelativeTime('2025-01-10T12:00:00.000Z')).toContain('2025');
+    expect(formatFullTimestamp('2026-06-15T12:00:00.000Z')).toContain('·');
+  });
+
+  it('formats counts, initials, and deterministic avatar colors', () => {
+    expect(formatCount(0)).toBe('');
+    expect(formatCount(42)).toBe('42');
+    expect(formatCount(1000)).toBe('1K');
+    expect(formatCount(1500)).toBe('1.5K');
+    expect(formatCount(125_400)).toBe('125K');
+    expect(formatCount(2_500_000)).toBe('2.5M');
+
+    expect(getInitials('  ')).toBe('?');
+    expect(getInitials('Grok')).toBe('GR');
+    expect(getInitials('Ada Byron Lovelace')).toBe('AL');
+
+    expect(getAvatarColors('Grok', true)).toEqual({ bg: '#0F1419', text: '#FFFFFF' });
+    expect(getAvatarColors('alice')).toEqual(getAvatarColors('ALICE'));
+  });
+});
+
+describe('frontend/src/utils/tokenizer.ts', () => {
+  it('allows only http and https URLs', () => {
+    expect(isSafeHttpUrl('https://example.com')).toBe(true);
+    expect(isSafeHttpUrl('http://localhost:5173/path')).toBe(true);
+    expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeHttpUrl('data:text/html,hi')).toBe(false);
+    expect(isSafeHttpUrl('not a url')).toBe(false);
+  });
+
+  it('tokenizes code blocks, inline code, links with trimmed punctuation, and ignores mid-word @/#', () => {
+    expect(tokenizeText('')).toEqual([]);
+
+    const tokens = tokenizeText(
+      'Hi @grok check https://example.com/a., email@test.com foo#bar #ai `x` ```\ncode\n```',
+    );
+    expect(tokens).toEqual([
+      { type: 'text', value: 'Hi ' },
+      { type: 'mention', value: '@grok' },
+      { type: 'text', value: ' check ' },
+      { type: 'link', value: 'https://example.com/a', href: 'https://example.com/a' },
+      { type: 'text', value: '.,' },
+      { type: 'text', value: ' email@test.com foo#bar ' },
+      { type: 'hashtag', value: '#ai' },
+      { type: 'text', value: ' ' },
+      { type: 'code', value: 'x', isBlock: false },
+      { type: 'text', value: ' ' },
+      { type: 'code', value: 'code', isBlock: true },
+    ]);
+  });
+});
+
+describe('frontend hooks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUser = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('useDebounce updates only after delayMs elapses', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ v }) => useDebounce(v, 200), {
+      initialProps: { v: 'a' },
+    });
+    expect(result.current).toBe('a');
+
+    rerender({ v: 'ab' });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(result.current).toBe('a');
+
+    rerender({ v: 'abc' });
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(result.current).toBe('abc');
+  });
+
+  it('usePolling polls, ignores errors silently, clears count, and resets when disabled', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi
+      .fn<() => Promise<number>>()
+      .mockResolvedValueOnce(3)
+      .mockRejectedValueOnce(new Error('offline'));
+
+    const { result, rerender } = renderHook(
+      ({ enabled }) => usePolling({ enabled, intervalMs: 1000, fetcher }),
+      { initialProps: { enabled: true } },
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(result.current.pendingCount).toBe(3);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(result.current.pendingCount).toBe(3);
+
+    act(() => result.current.clearPending());
+    expect(result.current.pendingCount).toBe(0);
+
+    await act(async () => {
+      fetcher.mockResolvedValueOnce(2);
+      await result.current.checkNow();
+    });
+    expect(result.current.pendingCount).toBe(2);
+
+    rerender({ enabled: false });
+    expect(result.current.pendingCount).toBe(0);
+  });
+
+  it('useKeyboardShortcuts dispatches shortcuts and ignores editable targets and modifiers', () => {
+    const handlers = {
+      onCompose: vi.fn(),
+      onSearch: vi.fn(),
+      onNext: vi.fn(),
+      onPrev: vi.fn(),
+      onLike: vi.fn(),
+      onEscape: vi.fn(),
+    };
+
+    const { unmount } = renderHook(() => useKeyboardShortcuts(handlers, true));
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }));
+    expect(handlers.onCompose).toHaveBeenCalledTimes(1);
+    expect(handlers.onSearch).toHaveBeenCalledTimes(1);
+    expect(handlers.onNext).toHaveBeenCalledTimes(1);
+    expect(handlers.onPrev).toHaveBeenCalledTimes(1);
+    expect(handlers.onLike).toHaveBeenCalledTimes(1);
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(handlers.onCompose).toHaveBeenCalledTimes(1);
+    expect(handlers.onEscape).toHaveBeenCalledTimes(1);
+    input.remove();
+
+    unmount();
+  });
+
+  it('usePostActions guards guest actions, checks ownership on canDelete, and navigates cleanly', async () => {
+    const { result } = renderHook(() => usePostActions());
+    const ownedPost = makePost('u1');
+    const otherPost = makePost('u2');
+
+    expect(result.current.canDelete(ownedPost)).toBe(false);
+    act(() => result.current.handleQuote(ownedPost));
+    expect(result.current.quotingPost).toBeNull();
+    expect(mockShowToast).toHaveBeenCalledWith('Please sign in to quote posts', 'error');
+
+    mockUser = { id: 'u1', handle: 'owner' };
+    const { result: authed } = renderHook(() => usePostActions());
+    expect(authed.current.canDelete(ownedPost)).toBe(true);
+    expect(authed.current.canDelete(otherPost)).toBe(false);
+
+    act(() => {
+      authed.current.handleNavigatePost('p1');
+      authed.current.handleHashtagClick('ai');
+      authed.current.handleMentionClick('grok');
+    });
+    expect(mockNavigate).toHaveBeenNthCalledWith(1, '/post/p1');
+    expect(mockNavigate).toHaveBeenNthCalledWith(2, '/explore?q=%23ai');
+    expect(mockNavigate).toHaveBeenNthCalledWith(3, '/profile/grok');
+
+    const deleted = await authed.current.handleDelete('p1');
+    expect(deleted).toBe(true);
+    expect(mockFeed.deletePost).toHaveBeenCalledWith('p1');
+  });
+});
