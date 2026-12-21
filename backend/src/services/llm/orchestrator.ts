@@ -252,8 +252,9 @@ async function defaultPersistAISuccess(input: {
   let postId: unknown;
 
   if (input.retryOfPostId) {
-    const updated = await PostModel.findByIdAndUpdate(
-      input.retryOfPostId,
+    // Atomic aiStatus guard prevents two concurrent retries from double-incrementing repliesCount.
+    const updated = await PostModel.findOneAndUpdate(
+      { _id: input.retryOfPostId, aiStatus: 'failed' },
       {
         $set: {
           content: input.content,
@@ -268,7 +269,7 @@ async function defaultPersistAISuccess(input: {
       .select('_id')
       .lean();
     if (!updated) {
-      throw new AppError(404, 'NOT_FOUND', 'Failed AI post not found');
+      throw new AppError(409, 'RETRY_CONFLICT', 'AI reply retry already completed or post not found');
     }
     postId = updated._id;
     await AIMessageMetaModel.deleteMany({ post: postId });
@@ -1035,6 +1036,8 @@ class Orchestrator {
             immediateOpen: classified.shouldOpenCircuitImmediate,
             countsTowardCircuit: classified.countsTowardCircuit,
           });
+          // Once chunks were emitted to aiStreamBus, switching providers would splice two answers together.
+          if (metaEmitted) break;
         }
       }
 
