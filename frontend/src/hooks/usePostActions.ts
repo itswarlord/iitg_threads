@@ -18,13 +18,19 @@ export function usePostActions() {
     return false;
   };
 
-  const runAction = async (actionLabel: string, fn: () => Promise<void>, successMessage?: string) => {
-    if (!requireUser(actionLabel)) return;
+  const runAction = async (
+    actionLabel: string,
+    fn: () => Promise<void>,
+    successMessage?: string,
+  ): Promise<boolean> => {
+    if (!requireUser(actionLabel)) return false;
     try {
       await fn();
       if (successMessage) showToast(successMessage, 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : `Unable to ${actionLabel}`, 'error');
+      return false;
     }
   };
 
@@ -39,15 +45,22 @@ export function usePostActions() {
       setQuotingPost(post);
     },
     handleDelete: (postId: string) =>
-      void runAction(
+      runAction(
         'delete post',
         async () => {
           await deletePost(postId);
         },
         'Post deleted',
       ),
-    handleRetryAI: (postId: string) =>
-      runAction('retry AI reply', () => retryFailedAI(postId), 'AI reply regenerated'),
+    handleRetryAI: async (postId: string) => {
+      await runAction(
+        'retry AI reply',
+        async () => {
+          await retryFailedAI(postId);
+        },
+        'AI retry requested',
+      );
+    },
     handleNavigatePost: (postId: string) => navigate(`/post/${postId}`),
     handleHashtagClick: (tag: string) => navigate(`/explore?q=${encodeURIComponent(`#${tag}`)}`),
     handleMentionClick: (handle: string) => navigate(`/profile/${handle}`),

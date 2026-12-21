@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Hash, Newspaper, Search } from 'lucide-react';
+import type { PostDTO, UserDTO } from '@shared';
+import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { EmptyState } from '../components/common/EmptyState';
 import { FollowButton } from '../components/common/FollowButton';
@@ -22,9 +24,13 @@ export default function Explore() {
 
   const navigate = useNavigate();
   const { user, toggleFollow } = useAuth();
-  const { trends, news, searchAll } = useFeed();
+  const { postsById, ingestPosts, trends, news } = useFeed();
   const { showToast } = useToast();
   const actions = usePostActions();
+
+  const [matchedUsers, setMatchedUsers] = useState<UserDTO[]>([]);
+  const [matchedPostIds, setMatchedPostIds] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     const paramQ = searchParams.get('q') ?? '';
@@ -33,7 +39,45 @@ export default function Explore() {
 
   const paramQ = (searchParams.get('q') ?? '').trim();
   const activeQuery = (queryInput.trim() === paramQ ? paramQ : debouncedQuery).trim();
-  const results = activeQuery ? searchAll(activeQuery, filterType) : { users: [], posts: [] };
+
+  useEffect(() => {
+    if (!activeQuery) {
+      setMatchedUsers([]);
+      setMatchedPostIds([]);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    (async () => {
+      try {
+        const res = await apiRequest<{ users: UserDTO[]; posts: PostDTO[] }>(
+          `/api/search?q=${encodeURIComponent(activeQuery)}&type=${filterType}`,
+        );
+        if (cancelled) return;
+        ingestPosts(res.posts);
+        setMatchedUsers(res.users);
+        setMatchedPostIds(res.posts.map((p) => p.id));
+      } catch (error) {
+        if (!cancelled) {
+          showToast(error instanceof Error ? error.message : 'Search failed', 'error');
+        }
+      } finally {
+        if (!cancelled) {
+          setSearching(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeQuery, filterType, user?.id, ingestPosts, showToast]);
+
+  const matchedPosts = matchedPostIds
+    .map((id) => postsById[id])
+    .filter((post): post is PostDTO => Boolean(post && !post.deleted && post.aiStatus !== 'failed'));
 
   const applyQuery = (next: string) => {
     setQueryInput(next);
@@ -41,6 +85,42 @@ export default function Explore() {
       setSearchParams({ q: next.trim() }, { replace: true });
     } else {
       setSearchParams({}, { replace: true });
+    }
+  };
+
+  const handleFollowCandidate = async (candidate: UserDTO) => {
+    const prevUsers = matchedUsers;
+    const wasFollowing = Boolean(candidate.isFollowing);
+    const nextFollowing = !wasFollowing;
+    const delta = nextFollowing ? 1 : -1;
+
+    setMatchedUsers((prev) =>
+      prev.map((item) =>
+        item.id === candidate.id
+          ? {
+              ...item,
+              isFollowing: nextFollowing,
+              followersCount: Math.max(0, item.followersCount + delta),
+            }
+          : item,
+      ),
+    );
+
+    try {
+      const res = await toggleFollow(candidate.id, wasFollowing);
+      setMatchedUsers((prev) =>
+        prev.map((item) =>
+          item.id === candidate.id
+            ? { ...item, isFollowing: res.following, followersCount: res.followersCount }
+            : item,
+        ),
+      );
+    } catch (error) {
+      setMatchedUsers(prevUsers);
+      showToast(
+        error instanceof Error ? error.message : 'Unable to update follow status',
+        'error',
+      );
     }
   };
 
@@ -141,7 +221,9 @@ export default function Explore() {
             </div>
           </section>
         </div>
-      ) : results.users.length === 0 && results.posts.length === 0 ? (
+      ) : searching && matchedUsers.length === 0 && matchedPosts.length === 0 ? (
+        <div className="p-6 text-center text-[14px] text-[#536471]">Searching…</div>
+      ) : matchedUsers.length === 0 && matchedPosts.length === 0 ? (
         <EmptyState
           title={`No results for "${activeQuery}"`}
           description="Try searching for a different keyword, @handle, or #hashtag."
@@ -157,10 +239,10 @@ export default function Explore() {
         />
       ) : (
         <div>
-          {results.users.length > 0 && (
+          {matchedUsers.length > 0 && (
             <section className="border-b border-[#EFF3F4]">
-              <h3 className="px-4 pt-3 pb-1 text-[14px] font-bold text-[#536471]">People</h3>
-              {results.users.map((candidate) => (
+              <h3 className="px-4 pb-1 pt-3 text-[14px] font-bold text-[#536471]">People</h3>
+              {matchedUsers.map((candidate) => (
                 <div
                   key={candidate.id}
                   onClick={() => navigate(`/profile/${candidate.handle}`)}
@@ -196,16 +278,7 @@ export default function Explore() {
                   {user?.id !== candidate.id && (
                     <FollowButton
                       following={Boolean(candidate.isFollowing)}
-                      onToggle={async () => {
-                        try {
-                          await toggleFollow(candidate.id);
-                        } catch (error) {
-                          showToast(
-                            error instanceof Error ? error.message : 'Unable to update follow status',
-                            'error',
-                          );
-                        }
-                      }}
+                      onToggle={() => handleFollowCandidate(candidate)}
                     />
                   )}
                 </div>
@@ -213,7 +286,7 @@ export default function Explore() {
             </section>
           )}
 
-          {results.posts.map((post) => (
+          {matchedPosts.map((post) => (
             <PostCard
               key={post.id}
               post={post}

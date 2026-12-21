@@ -13,22 +13,33 @@ import Onboarding from './pages/Onboarding';
 import PostDetail from './pages/PostDetail';
 import Profile from './pages/Profile';
 
+function BootLoader() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-white text-[14px] text-[#536471]">
+      Loading…
+    </div>
+  );
+}
+
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { isAuthenticated, needsOnboarding } = useAuth();
+  const { initializing, isAuthenticated, needsOnboarding } = useAuth();
+  if (initializing) return <BootLoader />;
   if (!isAuthenticated) return <Navigate to="/auth" replace />;
   if (needsOnboarding) return <Navigate to="/onboarding" replace />;
   return <>{children}</>;
 }
 
 function RequireOnboarding({ children }: { children: ReactNode }) {
-  const { isAuthenticated, needsOnboarding } = useAuth();
+  const { initializing, isAuthenticated, needsOnboarding } = useAuth();
+  if (initializing) return <BootLoader />;
   if (!isAuthenticated) return <Navigate to="/auth" replace />;
   if (!needsOnboarding) return <Navigate to="/home" replace />;
   return <>{children}</>;
 }
 
 function PublicOrOnboarded({ children }: { children: ReactNode }) {
-  const { isAuthenticated, needsOnboarding } = useAuth();
+  const { initializing, isAuthenticated, needsOnboarding } = useAuth();
+  if (initializing) return <BootLoader />;
   if (isAuthenticated && needsOnboarding) {
     return <Navigate to="/onboarding" replace />;
   }
@@ -36,7 +47,8 @@ function PublicOrOnboarded({ children }: { children: ReactNode }) {
 }
 
 function AuthRoute() {
-  const { isAuthenticated, needsOnboarding } = useAuth();
+  const { initializing, isAuthenticated, needsOnboarding } = useAuth();
+  if (initializing) return <BootLoader />;
   if (isAuthenticated) {
     return <Navigate to={needsOnboarding ? '/onboarding' : '/home'} replace />;
   }
@@ -44,7 +56,8 @@ function AuthRoute() {
 }
 
 function RootRedirect() {
-  const { isAuthenticated, needsOnboarding } = useAuth();
+  const { initializing, isAuthenticated, needsOnboarding } = useAuth();
+  if (initializing) return <BootLoader />;
   if (!isAuthenticated) return <Navigate to="/auth" replace />;
   return <Navigate to={needsOnboarding ? '/onboarding' : '/home'} replace />;
 }

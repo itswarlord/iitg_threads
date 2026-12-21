@@ -31,7 +31,7 @@ export function AppShell({
   const [composeOpen, setComposeOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
-  const { user, users } = useAuth();
+  const { user, suggestions } = useAuth();
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
 
@@ -56,13 +56,15 @@ export function AppShell({
     },
   });
 
-  const handleModalSubmit = async (content: string) => {
+  const handleModalSubmit = async (content: string): Promise<boolean> => {
     try {
       await createPost(content);
       setComposeOpen(false);
       showToast('Your post was sent', 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
+      return false;
     }
   };
 
@@ -127,7 +129,7 @@ export function AppShell({
               autoFocus
               authorName={user?.name ?? 'Guest'}
               authorHandle={user?.handle ?? 'guest'}
-              mentionCandidates={users}
+              mentionCandidates={suggestions}
               trendCandidates={trends}
               onSubmit={handleModalSubmit}
             />

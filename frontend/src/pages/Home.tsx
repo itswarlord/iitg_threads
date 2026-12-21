@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
 import { useToast } from '../components/common/Toast';
@@ -14,18 +14,54 @@ import { usePostActions } from '../hooks/usePostActions';
 export default function Home() {
   const [tab, setTab] = useState<'foryou' | 'following'>('foryou');
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
-  const { user, users } = useAuth();
-  const { getFeedPosts, createPost, trends } = useFeed();
+  const { user, suggestions } = useAuth();
+  const {
+    feedPosts,
+    feedNextCursor,
+    feedLoading,
+    feedLoadingMore,
+    loadFeed,
+    loadMoreFeed,
+    pollNewPostsCount,
+    createPost,
+    trends,
+  } = useFeed();
   const { showToast } = useToast();
   const actions = usePostActions();
 
-  const feedPosts = getFeedPosts(tab);
-  const seenCountRef = useRef(feedPosts.length);
+  const sinceRef = useRef<string>(new Date().toISOString());
+
+  // For You is gravity-ranked, so the newest post may not be loaded[0].
+  const latestCreatedAt = (items: Array<{ createdAt: string }>): string => {
+    if (items.length === 0) return new Date().toISOString();
+    return items.reduce((latest, item) =>
+      Date.parse(item.createdAt) > Date.parse(latest) ? item.createdAt : latest,
+    items[0].createdAt);
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const loaded = await loadFeed(tab);
+        if (!cancelled) {
+          sinceRef.current = latestCreatedAt(loaded);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          showToast(error instanceof Error ? error.message : 'Unable to load feed', 'error');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, tab, loadFeed, showToast]);
 
   const pollFetcher = useCallback(async () => {
-    const latestCount = getFeedPosts(tab).length;
-    return Math.max(0, latestCount - seenCountRef.current);
-  }, [getFeedPosts, tab]);
+    return pollNewPostsCount(tab, sinceRef.current);
+  }, [pollNewPostsCount, tab]);
 
   const { pendingCount, clearPending } = usePolling({
     enabled: Boolean(user),
@@ -33,20 +69,29 @@ export default function Home() {
     fetcher: pollFetcher,
   });
 
-  const handleComposeSubmit = async (content: string) => {
+  const handleComposeSubmit = async (content: string): Promise<boolean> => {
     try {
-      await createPost(content);
-      seenCountRef.current += 1;
+      const { post } = await createPost(content);
+      if (post.createdAt > sinceRef.current) {
+        sinceRef.current = post.createdAt;
+      }
       showToast('Your post was sent', 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
+      return false;
     }
   };
 
-  const handleShowNewPosts = () => {
-    seenCountRef.current = feedPosts.length;
+  const handleShowNewPosts = async () => {
     clearPending();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const loaded = await loadFeed(tab);
+      sinceRef.current = latestCreatedAt(loaded);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to refresh feed', 'error');
+    }
   };
 
   return (
@@ -77,7 +122,6 @@ export default function Home() {
               onClick={() => {
                 setTab(key);
                 setFocusedIndex(null);
-                seenCountRef.current = getFeedPosts(key).length;
                 clearPending();
               }}
               className="relative flex h-[53px] items-center justify-center text-[15px] transition-colors hover:bg-[#EFF3F4]/70"
@@ -97,7 +141,7 @@ export default function Home() {
         <PostComposer
           authorName={user.name}
           authorHandle={user.handle}
-          mentionCandidates={users}
+          mentionCandidates={suggestions}
           trendCandidates={trends}
           onSubmit={handleComposeSubmit}
         />
@@ -106,14 +150,27 @@ export default function Home() {
       {pendingCount > 0 && (
         <button
           type="button"
-          onClick={handleShowNewPosts}
+          onClick={() => void handleShowNewPosts()}
           className="w-full border-b border-[#EFF3F4] py-3 text-center text-[14px] font-medium text-[#1D9BF0] transition-colors hover:bg-[#F7F9F9]"
         >
           Show {pendingCount} new {pendingCount === 1 ? 'post' : 'posts'}
         </button>
       )}
 
-      {feedPosts.length === 0 ? (
+      {feedLoading && feedPosts.length === 0 ? (
+        <div className="divide-y divide-[#EFF3F4]">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="flex gap-3 px-4 py-4">
+              <div className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-[#EFF3F4]" />
+              <div className="flex-1 space-y-2">
+                <div className="h-4 w-40 animate-pulse rounded bg-[#EFF3F4]" />
+                <div className="h-4 w-full animate-pulse rounded bg-[#EFF3F4]" />
+                <div className="h-4 w-2/3 animate-pulse rounded bg-[#EFF3F4]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : feedPosts.length === 0 ? (
         <EmptyState
           icon={<Sparkles className="h-6 w-6 text-[#1D9BF0]" />}
           title={tab === 'following' ? 'Your Following feed is quiet' : 'No posts yet'}
@@ -151,6 +208,26 @@ export default function Home() {
               onMentionClick={actions.handleMentionClick}
             />
           ))}
+
+          {feedNextCursor && (
+            <div className="border-b border-[#EFF3F4] p-4 text-center">
+              <button
+                type="button"
+                disabled={feedLoadingMore}
+                onClick={() =>
+                  void loadMoreFeed().catch((err) => {
+                    showToast(
+                      err instanceof Error ? err.message : 'Unable to load more posts',
+                      'error',
+                    );
+                  })
+                }
+                className="rounded-full border border-[#CFD9DE] bg-white px-5 py-2 text-[14px] font-bold text-[#1D9BF0] transition-colors hover:bg-[#EFF3F4] disabled:opacity-50"
+              >
+                {feedLoadingMore ? 'Loading…' : 'Show more posts'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

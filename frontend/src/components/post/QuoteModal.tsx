@@ -12,7 +12,7 @@ interface QuoteModalProps {
 }
 
 export function QuoteModal({ post, onClose }: QuoteModalProps) {
-  const { user, users } = useAuth();
+  const { user, suggestions } = useAuth();
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
 
@@ -30,13 +30,15 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
 
   if (!post) return null;
 
-  const handleSubmit = async (content: string) => {
+  const handleSubmit = async (content: string): Promise<boolean> => {
     try {
       await createPost(content, post.id);
       onClose();
       showToast('Quote post published', 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to publish quote', 'error');
+      return false;
     }
   };
 
@@ -71,7 +73,7 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
           quotedPost={post}
           authorName={user?.name ?? 'Guest'}
           authorHandle={user?.handle ?? 'guest'}
-          mentionCandidates={users}
+          mentionCandidates={suggestions}
           trendCandidates={trends}
           onSubmit={handleSubmit}
         />

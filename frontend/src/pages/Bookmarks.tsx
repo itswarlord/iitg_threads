@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { Bookmark } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
+import { useToast } from '../components/common/Toast';
 import { AppShell } from '../components/layout/AppShell';
 import { PostCard } from '../components/post/PostCard';
 import { QuoteModal } from '../components/post/QuoteModal';
@@ -9,9 +11,16 @@ import { usePostActions } from '../hooks/usePostActions';
 
 export default function Bookmarks() {
   const { user } = useAuth();
-  const { getBookmarks } = useFeed();
+  const { bookmarks, bookmarksLoading, loadBookmarks } = useFeed();
+  const { showToast } = useToast();
   const actions = usePostActions();
-  const bookmarks = getBookmarks();
+
+  useEffect(() => {
+    if (!user) return;
+    void loadBookmarks().catch((error) => {
+      showToast(error instanceof Error ? error.message : 'Unable to load bookmarks', 'error');
+    });
+  }, [user?.id, loadBookmarks, showToast]);
 
   return (
     <AppShell title="Bookmarks">
@@ -23,7 +32,9 @@ export default function Bookmarks() {
         </p>
       </div>
 
-      {bookmarks.length === 0 ? (
+      {bookmarksLoading && bookmarks.length === 0 ? (
+        <div className="p-6 text-center text-[14px] text-[#536471]">Loading bookmarks…</div>
+      ) : bookmarks.length === 0 ? (
         <EmptyState
           icon={<Bookmark className="h-6 w-6 text-[#1D9BF0]" />}
           title="Save posts for later"
