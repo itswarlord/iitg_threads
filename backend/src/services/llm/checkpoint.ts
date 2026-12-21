@@ -2,6 +2,12 @@ import { env } from '../../config/env';
 import { PostModel } from '../../models/Post';
 import { logger } from '../../utils/logger';
 import {
+  acquireCheckpointLock,
+  checkAndRecordRateLimit,
+  getCircuitState,
+  releaseCheckpointLock,
+} from '../cache.service';
+import {
   type ContextPostNode,
   defaultFetchPostById,
   idStr,
@@ -36,8 +42,6 @@ const LLM_SUMMARY_MAX_CHARS = 1200;
 const HEURISTIC_SUMMARY_MAX_CHARS = 1000;
 const LLM_TIMEOUT_MS = 6000;
 const LLM_MAX_TOKENS = 280;
-
-const inMemoryLocks = new Set<string>();
 
 const CONSTRAINT_RE =
   /\b(?:must|never|always|avoid|limit|max|min|cap|require|only|don't|do not|should)\b/i;
@@ -203,20 +207,19 @@ export async function maybeCheckpointSummary(
   deps?: CheckpointDeps,
 ): Promise<void> {
   const fetchPostById = deps?.fetchPostById ?? defaultFetchPostById;
-  const acquireLock =
-    deps?.acquireLock ??
-    (async (key: string) => {
-      if (inMemoryLocks.has(key)) return false;
-      inMemoryLocks.add(key);
-      return true;
-    });
-  const releaseLock =
-    deps?.releaseLock ??
-    (async (key: string) => {
-      inMemoryLocks.delete(key);
-    });
-  const isGroqCircuitOpen = deps?.isGroqCircuitOpen ?? (async () => false);
-  const consumeSummarizerQuota = deps?.consumeSummarizerQuota ?? (async () => true);
+  const acquireLock = deps?.acquireLock ?? acquireCheckpointLock;
+  const releaseLock = deps?.releaseLock ?? releaseCheckpointLock;
+  const isGroqCircuitOpen =
+    deps?.isGroqCircuitOpen ?? (async () => (await getCircuitState('groq')).state === 'OPEN');
+  const consumeSummarizerQuota =
+    deps?.consumeSummarizerQuota ??
+    (async () =>
+      (
+        await checkAndRecordRateLimit(
+          'ratelimit:summarizer:global',
+          env.AI_SUMMARIZER_MAX_PER_MIN,
+        )
+      ).allowed);
   const saveCheckpoint = deps?.saveCheckpoint ?? defaultSaveCheckpoint;
 
   const { nodes } = await walkBranchAncestors(input.parentPostId, new Set(), fetchPostById);

@@ -19,6 +19,7 @@ import {
   walkBranchAncestors,
 } from '../services/llm/context';
 import { type ContextTurn, decideRoute } from '../services/llm/router';
+import { logger } from '../utils/logger';
 
 const ALL_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'openrouter'];
 
@@ -86,9 +87,11 @@ export async function getGrokTelemetry(
     if (grokTelemetryDeps.getCachedTelemetry) {
       const cached = await grokTelemetryDeps.getCachedTelemetry();
       if (cached) {
+        logger.info('[CACHE HIT]', 'grok:telemetry');
         res.status(200).json(cached);
         return;
       }
+      logger.info('[CACHE MISS]', 'grok:telemetry');
     }
 
     const [providerRows, summaryRows, recentDocs] = await Promise.all([

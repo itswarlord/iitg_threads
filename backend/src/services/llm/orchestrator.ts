@@ -417,14 +417,21 @@ async function defaultLoadPostForRetry(postId: string): Promise<LoadedRetryTarge
   };
 }
 
+function providerModelSignature(p: ProviderId, adapter: ProviderAdapter): string {
+  if (p === 'groq') {
+    return `${p}:${adapter.resolveModel({ groqTier: 'fast' })}/${adapter.resolveModel({ groqTier: 'reason' })}`;
+  }
+  return `${p}:${adapter.resolveModel()}`;
+}
+
 function buildModelVersionHash(
   tag: AITag,
   adapters: Record<ProviderId, ProviderAdapter>,
 ): string {
   const signature =
     tag === 'grok'
-      ? ALL_PROVIDERS.map((p) => `${p}:${adapters[p].resolveModel()}`).join('|')
-      : `${tag}:${adapters[tag].resolveModel()}`;
+      ? ALL_PROVIDERS.map((p) => providerModelSignature(p, adapters[p])).join('|')
+      : providerModelSignature(tag, adapters[tag]);
   return crypto.createHash('sha256').update(signature).digest('hex').slice(0, 8);
 }
 

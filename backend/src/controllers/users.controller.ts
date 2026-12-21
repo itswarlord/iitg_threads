@@ -5,6 +5,12 @@ import { AppError } from '../middleware/errorHandler';
 import { NotificationModel } from '../models/Notification';
 import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
+import {
+  getCachedProfile,
+  invalidateProfile,
+  setCachedProfile,
+} from '../services/cache.service';
+import { logger } from '../utils/logger';
 import { serializePost, serializeUser } from '../utils/serialize';
 
 const PROFILE_TABS = new Set(['posts', 'replies', 'likes']);
@@ -44,18 +50,23 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
       throw new AppError(409, 'HANDLE_TAKEN', 'Handle is already taken');
     }
 
+    const previousHandle = req.user!.handle;
     const validFollowIds = Array.from(
       new Set(
         followUserIds.filter((id) => id !== viewerId && mongoose.isValidObjectId(id)),
       ),
     );
 
+    const followedHandles: string[] = [];
     if (validFollowIds.length > 0) {
       const targets = await UserModel.find({ _id: { $in: validFollowIds } })
-        .select('_id followers')
+        .select('_id handle followers')
         .lean();
 
       const targetIds = targets.map((t) => t._id);
+      for (const t of targets) {
+        if (t.handle) followedHandles.push(t.handle);
+      }
       if (targetIds.length > 0) {
         await UserModel.updateOne(
           { _id: viewerId },
@@ -97,6 +108,9 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
     if (!updatedUser) {
       throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
+
+    const handlesToInvalidate = new Set([previousHandle, updatedUser.handle, ...followedHandles]);
+    await Promise.all(Array.from(handlesToInvalidate).map((h) => invalidateProfile(h)));
 
     const countMap = await countPostsByAuthorIds([updatedUser._id]);
     res.status(200).json({
@@ -155,25 +169,57 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid profile tab');
     }
 
-    const targetUser = await UserModel.findOne({ handle }).lean();
-    if (!targetUser) {
-      throw new AppError(404, 'NOT_FOUND', 'User not found');
-    }
-
+    const viewerId = req.user?.id;
     const baseFilter = {
       deletedAt: null,
       aiStatus: { $ne: 'failed' },
     };
 
-    const postQuery =
+    const buildPostQuery = (targetId: string | mongoose.Types.ObjectId) =>
       tab === 'posts'
-        ? { ...baseFilter, author: targetUser._id, parentPostId: null }
+        ? { ...baseFilter, author: targetId, parentPostId: null }
         : tab === 'replies'
-          ? { ...baseFilter, author: targetUser._id, parentPostId: { $ne: null } }
-          : { ...baseFilter, likes: targetUser._id };
+          ? { ...baseFilter, author: targetId, parentPostId: { $ne: null } }
+          : { ...baseFilter, likes: targetId };
+
+    const cachedProfile = await getCachedProfile(handle);
+    if (cachedProfile) {
+      logger.info('[CACHE HIT]', `profile:${handle}`);
+      const [posts, followingExists] = await Promise.all([
+        PostModel.find(buildPostQuery(cachedProfile.id))
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .populate('author', '_id handle name isAI aiTag')
+          .populate('aiMeta')
+          .populate({
+            path: 'repostOf',
+            populate: { path: 'author', select: '_id handle name isAI aiTag' },
+          })
+          .lean(),
+        viewerId && viewerId !== cachedProfile.id
+          ? UserModel.exists({ _id: cachedProfile.id, followers: viewerId })
+          : Promise.resolve(null),
+      ]);
+
+      res.status(200).json({
+        user: {
+          ...cachedProfile,
+          isFollowing: viewerId ? Boolean(followingExists) : undefined,
+        },
+        posts: posts.map((post) => serializePost(post, viewerId)),
+      });
+      return;
+    }
+
+    const targetUser = await UserModel.findOne({ handle }).lean();
+    if (!targetUser) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    logger.info('[CACHE MISS]', `profile:${handle}`);
 
     const [posts, countMap] = await Promise.all([
-      PostModel.find(postQuery)
+      PostModel.find(buildPostQuery(targetUser._id))
         .sort({ createdAt: -1 })
         .limit(50)
         .populate('author', '_id handle name isAI aiTag')
@@ -186,9 +232,11 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       countPostsByAuthorIds([targetUser._id]),
     ]);
 
-    const viewerId = req.user?.id;
+    const userDto = serializeUser(targetUser, viewerId, countMap.get(String(targetUser._id)) ?? 0);
+    await setCachedProfile(targetUser.handle, userDto);
+
     res.status(200).json({
-      user: serializeUser(targetUser, viewerId, countMap.get(String(targetUser._id)) ?? 0),
+      user: userDto,
       posts: posts.map((post) => serializePost(post, viewerId)),
     });
   } catch (err) {
@@ -218,6 +266,8 @@ export async function updateProfile(
     if (!updatedUser) {
       throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
+
+    await invalidateProfile(updatedUser.handle);
 
     const countMap = await countPostsByAuthorIds([updatedUser._id]);
     res.status(200).json({
@@ -271,7 +321,11 @@ export async function followToggle(
       following = true;
     }
 
-    const updatedTarget = await UserModel.findById(targetId).select('followers').lean();
+    const updatedTarget = await UserModel.findById(targetId).select('handle followers').lean();
+    await Promise.all([
+      invalidateProfile(req.user!.handle),
+      updatedTarget?.handle ? invalidateProfile(updatedTarget.handle) : Promise.resolve(),
+    ]);
     res.status(200).json({
       following,
       followersCount: updatedTarget?.followers?.length ?? 0,
