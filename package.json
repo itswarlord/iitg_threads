@@ -9,6 +9,7 @@
     "frontend"
   ],
   "scripts": {
+    "start:all": "node scripts/start.mjs",
     "start:docker": "node scripts/docker-start.mjs",
     "dev": "concurrently -n backend,frontend -c blue,green \"npm --workspace backend run dev\" \"npm --workspace frontend run dev\"",
     "seed": "npm --workspace backend run seed",
