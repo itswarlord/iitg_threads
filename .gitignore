@@ -56,7 +56,5 @@ Thumbs.db
 user-data/
 
 # Local AI agent instructions & tooling workspaces
-AGENTS.md
-CLAUDE.md
 .worktrees/
 .superpowers/
