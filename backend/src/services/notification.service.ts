@@ -1,6 +1,7 @@
 import type { NotificationDTO, NotificationType } from '@shared';
 import mongoose from 'mongoose';
 import { NotificationModel } from '../models/Notification';
+import { logger } from '../utils/logger';
 import { type SerializableUserSummary, serializeUserSummary } from '../utils/serialize';
 
 export interface CreateNotificationInput {
@@ -39,12 +40,19 @@ export async function createNotification(input: CreateNotificationInput): Promis
   const { recipientId, actorId, type, postId = null } = input;
   if (recipientId === actorId) return;
 
-  await NotificationModel.create({
-    recipient: recipientId,
-    actor: actorId,
-    type,
-    post: postId,
-  });
+  try {
+    await NotificationModel.create({
+      recipient: recipientId,
+      actor: actorId,
+      type,
+      post: postId,
+    });
+  } catch (err) {
+    logger.warn('[ERROR]', 'Failed to create notification', {
+      type,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 export async function getNotificationsForUser(

@@ -13,7 +13,7 @@ async function resolveAuthUser(req: Request): Promise<AuthUser | null> {
     const user = await UserModel.findById(userIdHeader)
       .select('_id handle username onboarded isAI')
       .lean();
-    if (!user) return null;
+    if (!user || user.isAI) return null;
     return {
       id: String(user._id),
       handle: user.handle,
@@ -28,7 +28,7 @@ async function resolveAuthUser(req: Request): Promise<AuthUser | null> {
     const user = await UserModel.findOne({ handle: handleHeader })
       .select('_id handle username onboarded isAI')
       .lean();
-    if (!user) return null;
+    if (!user || user.isAI) return null;
     return {
       id: String(user._id),
       handle: user.handle,

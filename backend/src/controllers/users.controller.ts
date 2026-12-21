@@ -10,6 +10,7 @@ import {
   invalidateProfile,
   setCachedProfile,
 } from '../services/cache.service';
+import { createNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
 import { serializePost, serializeUser } from '../utils/serialize';
 
@@ -312,11 +313,10 @@ export async function followToggle(
     } else {
       await UserModel.updateOne({ _id: targetId }, { $addToSet: { followers: viewerId } });
       await UserModel.updateOne({ _id: viewerId }, { $addToSet: { following: targetId } });
-      await NotificationModel.create({
-        recipient: targetId,
-        actor: viewerId,
+      await createNotification({
+        recipientId: targetId,
+        actorId: viewerId,
         type: 'follow',
-        post: null,
       });
       following = true;
     }

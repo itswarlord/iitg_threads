@@ -82,6 +82,45 @@ describe('backend middleware', () => {
     expect(nextOpt).toHaveBeenCalledWith();
   });
 
+  it('rejects AI accounts on both x-user-id and x-user-handle headers', async () => {
+    const aiId = new mongoose.Types.ObjectId().toString();
+    const aiUser = {
+      _id: aiId,
+      handle: 'grok',
+      username: 'grok',
+      onboarded: true,
+      isAI: true,
+    };
+
+    mockUsers.findById.mockResolvedValueOnce(aiUser);
+    const reqId = makeReq({ 'x-user-id': aiId });
+    const nextId = vi.fn();
+    await requireAuth(reqId, {} as Response, nextId);
+    expect(reqId.user).toBeUndefined();
+    expect(nextId.mock.calls[0][0]).toMatchObject({ statusCode: 401, code: 'UNAUTHORIZED' });
+
+    mockUsers.findOne.mockResolvedValueOnce(aiUser);
+    const reqHandle = makeReq({ 'x-user-handle': '@grok' });
+    const nextHandle = vi.fn();
+    await requireAuth(reqHandle, {} as Response, nextHandle);
+    expect(reqHandle.user).toBeUndefined();
+    expect(nextHandle.mock.calls[0][0]).toMatchObject({ statusCode: 401, code: 'UNAUTHORIZED' });
+
+    mockUsers.findById.mockResolvedValueOnce(aiUser);
+    const optIdReq = makeReq({ 'x-user-id': aiId });
+    const optIdNext = vi.fn();
+    await optionalAuth(optIdReq, {} as Response, optIdNext);
+    expect(optIdReq.user).toBeUndefined();
+    expect(optIdNext).toHaveBeenCalledWith();
+
+    mockUsers.findOne.mockResolvedValueOnce(aiUser);
+    const optHandleReq = makeReq({ 'x-user-handle': 'grok' });
+    const optHandleNext = vi.fn();
+    await optionalAuth(optHandleReq, {} as Response, optHandleNext);
+    expect(optHandleReq.user).toBeUndefined();
+    expect(optHandleNext).toHaveBeenCalledWith();
+  });
+
   it('validateBody coerces valid bodies and passes AppError(400) for invalid bodies', () => {
     const schema = z.object({ name: z.string().trim().min(2) });
     const middleware = validateBody(schema);

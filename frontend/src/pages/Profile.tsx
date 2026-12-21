@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Calendar, Sparkles, X } from 'lucide-react';
 import { updateProfileSchema, type PostDTO, type UserDTO } from '@shared';
@@ -26,6 +26,8 @@ export default function Profile() {
   const [profileUser, setProfileUser] = useState<UserDTO | null>(null);
   const [postIds, setPostIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const userPickedTabRef = useRef(false);
+  const loadedHandleRef = useRef<string | null>(null);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
@@ -36,13 +38,29 @@ export default function Profile() {
   useEffect(() => {
     const cleanHandle = handle.trim().replace(/^@/, '');
     if (!cleanHandle) {
+      loadedHandleRef.current = null;
+      userPickedTabRef.current = false;
       setProfileUser(null);
       setPostIds([]);
       setLoading(false);
       return;
     }
 
+    const handleKey = cleanHandle.toLowerCase();
+    if (loadedHandleRef.current !== handleKey) {
+      userPickedTabRef.current = false;
+      setProfileUser(null);
+      setPostIds([]);
+      if (tab !== 'posts') {
+        setLoading(true);
+        setTab('posts');
+        return;
+      }
+      loadedHandleRef.current = handleKey;
+    }
+
     let cancelled = false;
+    let redirecting = false;
     setLoading(true);
     (async () => {
       try {
@@ -50,6 +68,14 @@ export default function Profile() {
           `/api/users/${encodeURIComponent(cleanHandle)}?tab=${tab}`,
         );
         if (cancelled) return;
+        // AI accounts only create replies (parentPostId !== null), so default them to Replies once per visit.
+        if (res.user.isAI && !userPickedTabRef.current && tab === 'posts') {
+          redirecting = true;
+          userPickedTabRef.current = true;
+          setProfileUser(res.user);
+          setTab('replies');
+          return;
+        }
         ingestPosts(res.posts);
         setProfileUser(res.user);
         setPostIds(res.posts.map((p) => p.id));
@@ -59,7 +85,7 @@ export default function Profile() {
           setPostIds([]);
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && !redirecting) {
           setLoading(false);
         }
       }
@@ -140,7 +166,7 @@ export default function Profile() {
 
   return (
     <AppShell title={displayUser ? displayUser.name : 'Profile'}>
-      <div className="sticky top-0 z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-2.5 backdrop-blur-md">
+      <div className="sticky top-[57px] z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-2.5 backdrop-blur-md md:top-0">
         <button
           type="button"
           onClick={() => navigate(-1)}
@@ -261,7 +287,10 @@ export default function Profile() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setTab(key)}
+                  onClick={() => {
+                    userPickedTabRef.current = true;
+                    setTab(key);
+                  }}
                   className="relative flex h-12 items-center justify-center text-[15px] capitalize transition-colors hover:bg-[#EFF3F4]/70"
                 >
                   <span className={active ? 'font-bold text-[#0F1419]' : 'font-medium text-[#536471]'}>
