@@ -6,6 +6,8 @@ import { createOpenRouterAdapter } from '../../backend/src/services/llm/provider
 import { classifyHttpError, ProviderError } from '../../backend/src/services/llm/providers/types';
 import { parseSSEStream } from '../../backend/src/services/llm/providers/sseParser';
 import { aiStreamBus } from '../../backend/src/services/llm/aiStreamBus';
+import { AppError } from '../../backend/src/middleware/errorHandler';
+import { PostModel } from '../../backend/src/models/Post';
 import {
   orchestrator,
   stripLeadingSpeakerTag,
@@ -744,6 +746,302 @@ describe('orchestrator multi-tag execution, failover, failure persistence & retr
     expect(geminiSnap?.error?.failedPost?.aiStatus).toBe('failed');
     expect(geminiSnap?.error?.failedPost?.aiFailure?.retryable).toBe(true);
     expect(state.repliesCount.get('human-post-3')).toBe(1);
+  });
+
+  it('skips persistAIFailure, provider failure tracking, and fallback when persistAISuccess throws RETRY_CONFLICT', async () => {
+    const persistAIFailure = vi.fn(async () => {
+      throw new Error('persistAIFailure must not be called on RETRY_CONFLICT');
+    });
+    const recordProviderFailure = vi.fn(async () => {});
+    const groqGenerateStream = vi.fn(async () => {
+      throw new Error('fallback provider must not be called on RETRY_CONFLICT');
+    });
+
+    const { deps, state } = createInMemoryOrchestratorDeps({
+      configuredProviders: new Set(['gemini', 'groq']),
+      acquireRetryCooldown: async () => true,
+      persistAISuccess: async () => {
+        throw new AppError(409, 'RETRY_CONFLICT', 'AI reply retry already completed or post not found');
+      },
+      persistAIFailure,
+      recordProviderFailure,
+      adapters: {
+        gemini: {
+          provider: 'gemini',
+          isConfigured: () => true,
+          resolveModel: () => 'gemini-2.5-flash',
+          generateStream: async () => ({
+            content: 'Completed answer',
+            modelUsed: 'gemini-2.5-flash',
+            promptTokens: 10,
+            completionTokens: 4,
+          }),
+        },
+        groq: {
+          provider: 'groq',
+          isConfigured: () => true,
+          resolveModel: () => 'llama-fast',
+          generateStream: groqGenerateStream,
+        },
+      },
+    });
+
+    state.posts.set('human-post-conflict', {
+      id: 'human-post-conflict',
+      author: { id: 'user-1', handle: 'alice', name: 'Alice', isAI: false },
+      content: '@grok explain race conditions',
+      deleted: false,
+      parentPostId: null,
+      rootPostId: null,
+      repostOf: null,
+      hashtags: [],
+      mentions: ['grok'],
+      likesCount: 0,
+      repostsCount: 0,
+      repliesCount: 0,
+      bookmarksCount: 0,
+      views: 0,
+      likedByMe: false,
+      repostedByMe: false,
+      bookmarkedByMe: false,
+      aiMeta: null,
+      createdAt: new Date().toISOString(),
+    });
+    state.posts.set('failed-post-conflict', {
+      id: 'failed-post-conflict',
+      author: { id: 'ai-grok', handle: 'grok', name: 'Grok', isAI: true, aiTag: 'grok' },
+      content: '',
+      deleted: false,
+      parentPostId: 'human-post-conflict',
+      rootPostId: 'human-post-conflict',
+      repostOf: null,
+      hashtags: [],
+      mentions: [],
+      likesCount: 0,
+      repostsCount: 0,
+      repliesCount: 0,
+      bookmarksCount: 0,
+      views: 0,
+      likedByMe: false,
+      repostedByMe: false,
+      bookmarkedByMe: false,
+      aiStatus: 'failed',
+      aiFailure: {
+        triggerTag: 'grok',
+        triggerAuthorId: 'user-1',
+        errorMessage: 'Previous timeout',
+        retryable: true,
+        attemptedProviders: ['gemini'],
+      },
+      aiMeta: null,
+      createdAt: new Date().toISOString(),
+    });
+
+    const pending = await orchestrator.retryFailedPost(
+      { postId: 'failed-post-conflict', userId: 'user-1', clientIp: '127.0.0.1' },
+      deps,
+    );
+    await orchestrator.waitForIdle();
+
+    expect(persistAIFailure).not.toHaveBeenCalled();
+    expect(recordProviderFailure).not.toHaveBeenCalled();
+    expect(groqGenerateStream).not.toHaveBeenCalled();
+
+    const snap = aiStreamBus.getSnapshot(pending.pendingId);
+    expect(snap?.done).toBe(true);
+    expect(snap?.error?.message).toBe('AI reply retry already completed');
+    expect(snap?.error?.failedPost).toBeUndefined();
+  });
+
+  it('rejects concurrent retryFailedPost calls for the same postId and unlocks after failure', async () => {
+    let releaseFirstAttempt!: () => void;
+    const firstAttemptGate = new Promise<void>((resolve) => {
+      releaseFirstAttempt = resolve;
+    });
+    let attempts = 0;
+
+    const { deps, state } = createInMemoryOrchestratorDeps({
+      configuredProviders: new Set(['gemini']),
+      acquireRetryCooldown: async () => true,
+      adapters: {
+        gemini: {
+          provider: 'gemini',
+          isConfigured: () => true,
+          resolveModel: () => 'gemini-2.5-flash',
+          generateStream: async () => {
+            attempts += 1;
+            if (attempts === 1) {
+              await firstAttemptGate;
+              throw classifyHttpError('gemini', 503, 'still unavailable');
+            }
+            return {
+              content: 'Recovered after lock release',
+              modelUsed: 'gemini-2.5-flash',
+              promptTokens: 12,
+              completionTokens: 5,
+            };
+          },
+        },
+      },
+    });
+
+    state.posts.set('human-post-lock', {
+      id: 'human-post-lock',
+      author: { id: 'user-1', handle: 'alice', name: 'Alice', isAI: false },
+      content: '@gemini hello',
+      deleted: false,
+      parentPostId: null,
+      rootPostId: null,
+      repostOf: null,
+      hashtags: [],
+      mentions: ['gemini'],
+      likesCount: 0,
+      repostsCount: 0,
+      repliesCount: 0,
+      bookmarksCount: 0,
+      views: 0,
+      likedByMe: false,
+      repostedByMe: false,
+      bookmarkedByMe: false,
+      aiMeta: null,
+      createdAt: new Date().toISOString(),
+    });
+    const failedPost = await deps.persistAIFailure!({
+      triggerTag: 'gemini',
+      triggerAuthorId: 'user-1',
+      parentPostId: 'human-post-lock',
+      rootPostId: 'human-post-lock',
+      errorMessage: 'Initial outage',
+      retryable: true,
+      attemptedProviders: ['gemini'],
+    });
+
+    const firstRetry = await orchestrator.retryFailedPost(
+      { postId: failedPost.id, userId: 'user-1', clientIp: '127.0.0.1' },
+      deps,
+    );
+
+    // Concurrent retry while #1 is in flight must reject even though cooldown allows it
+    await expect(
+      orchestrator.retryFailedPost(
+        { postId: failedPost.id, userId: 'user-1', clientIp: '127.0.0.1' },
+        deps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'RETRY_CONFLICT' });
+
+    // Let retry #1 fail and verify lock is released
+    releaseFirstAttempt();
+    await orchestrator.waitForIdle();
+    expect(aiStreamBus.getSnapshot(firstRetry.pendingId)?.error?.failedPost?.aiStatus).toBe('failed');
+
+    const secondRetry = await orchestrator.retryFailedPost(
+      { postId: failedPost.id, userId: 'user-1', clientIp: '127.0.0.1' },
+      deps,
+    );
+    await orchestrator.waitForIdle();
+
+    const secondSnap = aiStreamBus.getSnapshot(secondRetry.pendingId);
+    expect(secondSnap?.finalPost?.aiStatus).toBe('ok');
+    expect(secondSnap?.finalPost?.content).toBe('Recovered after lock release');
+    expect(attempts).toBe(2);
+  });
+
+  it('guards defaultPersistAIFailure with aiStatus: failed and handles RETRY_CONFLICT cleanly', async () => {
+    const findOneAndUpdateSpy = vi.spyOn(PostModel, 'findOneAndUpdate').mockReturnValue({
+      select: () => ({
+        lean: async () => null,
+      }),
+    } as never);
+
+    try {
+      const { deps, state } = createInMemoryOrchestratorDeps({
+        configuredProviders: new Set(['gemini']),
+        acquireRetryCooldown: async () => true,
+        persistAIFailure: undefined,
+        adapters: {
+          gemini: {
+            provider: 'gemini',
+            isConfigured: () => true,
+            resolveModel: () => 'gemini-2.5-flash',
+            generateStream: async () => {
+              throw classifyHttpError('gemini', 503, 'provider down');
+            },
+          },
+        },
+      });
+
+      state.posts.set('human-post-default-fail', {
+        id: 'human-post-default-fail',
+        author: { id: 'user-1', handle: 'alice', name: 'Alice', isAI: false },
+        content: '@gemini hello',
+        deleted: false,
+        parentPostId: null,
+        rootPostId: null,
+        repostOf: null,
+        hashtags: [],
+        mentions: ['gemini'],
+        likesCount: 0,
+        repostsCount: 0,
+        repliesCount: 0,
+        bookmarksCount: 0,
+        views: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        bookmarkedByMe: false,
+        aiMeta: null,
+        createdAt: new Date().toISOString(),
+      });
+      state.posts.set('failed-post-default-fail', {
+        id: 'failed-post-default-fail',
+        author: { id: 'ai-gemini', handle: 'gemini', name: 'Gemini', isAI: true, aiTag: 'gemini' },
+        content: '',
+        deleted: false,
+        parentPostId: 'human-post-default-fail',
+        rootPostId: 'human-post-default-fail',
+        repostOf: null,
+        hashtags: [],
+        mentions: [],
+        likesCount: 0,
+        repostsCount: 0,
+        repliesCount: 0,
+        bookmarksCount: 0,
+        views: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        bookmarkedByMe: false,
+        aiStatus: 'failed',
+        aiFailure: {
+          triggerTag: 'gemini',
+          triggerAuthorId: 'user-1',
+          errorMessage: 'Initial outage',
+          retryable: true,
+          attemptedProviders: ['gemini'],
+        },
+        aiMeta: null,
+        createdAt: new Date().toISOString(),
+      });
+
+      const pending = await orchestrator.retryFailedPost(
+        { postId: 'failed-post-default-fail', userId: 'user-1', clientIp: '127.0.0.1' },
+        deps,
+      );
+      await orchestrator.waitForIdle();
+
+      expect(findOneAndUpdateSpy).toHaveBeenCalledWith(
+        { _id: 'failed-post-default-fail', aiStatus: 'failed' },
+        expect.objectContaining({
+          $set: expect.objectContaining({ content: '', aiStatus: 'failed' }),
+        }),
+        { new: true },
+      );
+
+      const snap = aiStreamBus.getSnapshot(pending.pendingId);
+      expect(snap?.done).toBe(true);
+      expect(snap?.error?.message).toBe('AI reply retry already completed');
+      expect(snap?.error?.failedPost).toBeUndefined();
+    } finally {
+      findOneAndUpdateSpy.mockRestore();
+    }
   });
 });
 
