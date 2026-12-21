@@ -4,7 +4,9 @@ import type mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler';
 import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
+import { getCachedTrends, setCachedTrends } from '../services/cache.service';
 import { POST_POPULATE_PATHS } from '../services/feed.service';
+import { logger } from '../utils/logger';
 import { escapeRegex } from '../utils/security';
 import {
   type SerializablePost,
@@ -145,6 +147,18 @@ export async function getTrends(
       ? Math.min(20, Math.max(1, Math.trunc(rawLimit)))
       : 8;
 
+    const cached = await getCachedTrends();
+    if (cached) {
+      logger.info('[CACHE HIT]', 'trends:top');
+      res.status(200).json({
+        trends: cached.trends.slice(0, limit),
+        news: cached.news.slice(0, Math.min(5, limit)),
+      });
+      return;
+    }
+
+    logger.info('[CACHE MISS]', 'trends:top');
+
     const [trendRows, candidatePosts] = await Promise.all([
       PostModel.aggregate<{ _id: string; count: number }>([
         {
@@ -157,7 +171,7 @@ export async function getTrends(
         { $unwind: '$hashtags' },
         { $group: { _id: '$hashtags', count: { $sum: 1 } } },
         { $sort: { count: -1, _id: 1 } },
-        { $limit: limit },
+        { $limit: 20 },
       ]),
       PostModel.find({
         parentPostId: null,
@@ -208,10 +222,15 @@ export async function getTrends(
       })
       .filter((entry) => entry.item.title.length > 0)
       .sort((a, b) => b.rankScore - a.rankScore)
-      .slice(0, Math.min(5, limit))
+      .slice(0, 5)
       .map((entry) => entry.item);
 
-    res.status(200).json({ trends, news: scoredNews });
+    await setCachedTrends({ trends, news: scoredNews });
+
+    res.status(200).json({
+      trends: trends.slice(0, limit),
+      news: scoredNews.slice(0, Math.min(5, limit)),
+    });
   } catch (err) {
     next(err);
   }

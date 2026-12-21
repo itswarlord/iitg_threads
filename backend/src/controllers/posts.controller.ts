@@ -12,6 +12,11 @@ import { AppError } from '../middleware/errorHandler';
 import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
 import {
+  invalidateForYouLatest,
+  invalidateProfile,
+  invalidateTrends,
+} from '../services/cache.service';
+import {
   POST_POPULATE_PATHS,
   countNewRootPosts,
   deletePostWithTombstone,
@@ -230,6 +235,12 @@ export async function createPost(
       throw new AppError(500, 'INTERNAL_ERROR', 'Failed to load created post');
     }
 
+    await Promise.all([
+      invalidateForYouLatest(),
+      invalidateProfile(req.user!.handle),
+      invalidateTrends(),
+    ]);
+
     const aiPending: PendingAIReplyDTO[] =
       parsed.aiTags.length > 0 && !req.user!.isAI
         ? await orchestrator.triggerForPost({
@@ -322,7 +333,23 @@ export async function deletePost(
 ): Promise<void> {
   try {
     const id = String(req.params.id ?? '').trim();
+    const prePost = mongoose.isValidObjectId(id)
+      ? await PostModel.findById(id).select('_id parentPostId hashtags aiStatus').lean()
+      : null;
+
     const result = await deletePostWithTombstone(id, req.user!.id);
+
+    if (prePost && prePost.aiStatus !== 'failed') {
+      const invalidations: Promise<void>[] = [
+        invalidateProfile(req.user!.handle),
+        invalidateForYouLatest(),
+      ];
+      if (!prePost.parentPostId || (prePost.hashtags?.length ?? 0) > 0) {
+        invalidations.push(invalidateTrends());
+      }
+      await Promise.all(invalidations);
+    }
+
     res.status(200).json(result);
   } catch (err) {
     next(err);
@@ -417,6 +444,12 @@ export async function replyToPost(
     if (!populated) {
       throw new AppError(500, 'INTERNAL_ERROR', 'Failed to load created reply');
     }
+
+    const invalidations: Promise<void>[] = [invalidateProfile(req.user!.handle)];
+    if (parsed.hashtags.length > 0) {
+      invalidations.push(invalidateTrends());
+    }
+    await Promise.all(invalidations);
 
     const aiPending: PendingAIReplyDTO[] =
       parsed.aiTags.length > 0 && !req.user!.isAI
