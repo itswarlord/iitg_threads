@@ -5,6 +5,7 @@ import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import authRoutes from './routes/auth.routes';
 import exploreRoutes from './routes/explore.routes';
+import grokRoutes from './routes/grok.routes';
 import notificationsRoutes from './routes/notifications.routes';
 import postsRoutes from './routes/posts.routes';
 import usersRoutes from './routes/users.routes';
@@ -30,6 +31,7 @@ app.use('/api/users', usersRoutes);
 app.use('/api/posts', postsRoutes);
 app.get('/api/bookmarks', requireAuth, getBookmarks);
 app.use('/api/notifications', notificationsRoutes);
+app.use('/api/grok', grokRoutes);
 app.use('/api', exploreRoutes);
 
 app.use('/api', notFoundHandler);

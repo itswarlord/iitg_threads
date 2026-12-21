@@ -1,4 +1,11 @@
-import type { CreatePostInput, CreateReplyInput, NotificationType, PostDTO } from '@shared';
+import type {
+  CreatePostInput,
+  CreateReplyInput,
+  NotificationType,
+  PendingAIReplyDTO,
+  PostDTO,
+  SSEEvent,
+} from '@shared';
 import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler';
@@ -11,8 +18,12 @@ import {
   getFollowingFeed,
   getForYouFeed,
 } from '../services/feed.service';
+import { aiStreamBus } from '../services/llm/aiStreamBus';
+import type { ContextPostNode } from '../services/llm/context';
+import { orchestrator } from '../services/llm/orchestrator';
 import { createNotification } from '../services/notification.service';
 import { parsePostText } from '../utils/parsers';
+import { normalizeIp } from '../utils/security';
 import { type SerializablePost, serializePost } from '../utils/serialize';
 
 const MAX_ANCESTOR_DEPTH = 30;
@@ -219,9 +230,20 @@ export async function createPost(
       throw new AppError(500, 'INTERNAL_ERROR', 'Failed to load created post');
     }
 
+    const aiPending: PendingAIReplyDTO[] =
+      parsed.aiTags.length > 0 && !req.user!.isAI
+        ? await orchestrator.triggerForPost({
+            post: populated as unknown as ContextPostNode,
+            triggerAuthorId: viewerId,
+            triggerAuthorHandle: req.user!.handle,
+            aiTags: parsed.aiTags,
+            clientIp: normalizeIp(req),
+          })
+        : [];
+
     res.status(201).json({
       post: serializePost(populated, viewerId),
-      aiPending: [],
+      aiPending,
     });
   } catch (err) {
     next(err);
@@ -396,9 +418,20 @@ export async function replyToPost(
       throw new AppError(500, 'INTERNAL_ERROR', 'Failed to load created reply');
     }
 
+    const aiPending: PendingAIReplyDTO[] =
+      parsed.aiTags.length > 0 && !req.user!.isAI
+        ? await orchestrator.triggerForPost({
+            post: populated as unknown as ContextPostNode,
+            triggerAuthorId: viewerId,
+            triggerAuthorHandle: req.user!.handle,
+            aiTags: parsed.aiTags,
+            clientIp: normalizeIp(req),
+          })
+        : [];
+
     res.status(201).json({
       post: serializePost(populated, viewerId),
-      aiPending: [],
+      aiPending,
     });
   } catch (err) {
     next(err);
@@ -425,6 +458,91 @@ export async function getBookmarks(
     res.status(200).json({
       posts: docs.map((doc) => serializePost(doc, viewerId)),
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function streamPostAI(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const pendingId = String(req.params.id ?? '').trim();
+    const viewerId = req.user!.id;
+    const snap = aiStreamBus.getSnapshot(pendingId);
+    if (!snap) {
+      throw new AppError(404, 'NOT_FOUND', 'AI stream not found or expired');
+    }
+    if (snap.triggerAuthorId !== viewerId) {
+      throw new AppError(403, 'FORBIDDEN', 'Access denied to this AI stream');
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    let unsubscribe: (() => void) | null = null;
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(': ping\n\n');
+      }
+    }, 15_000);
+    heartbeat.unref?.();
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe?.();
+      unsubscribe = null;
+      if (!res.writableEnded) {
+        res.end();
+      }
+    };
+
+    const writeSSE = (event: SSEEvent) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
+      if (event.type === 'done' || event.type === 'error') {
+        cleanup();
+      }
+    };
+
+    const sub = aiStreamBus.subscribe(pendingId, viewerId, writeSSE);
+    if (!sub.ok) {
+      writeSSE({ type: 'error', data: { message: 'AI stream unavailable' } });
+      cleanup();
+      return;
+    }
+    unsubscribe = sub.unsubscribe;
+
+    req.on('close', () => {
+      cleanup();
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function retryPostAI(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const id = String(req.params.id ?? '').trim();
+    const aiPending = await orchestrator.retryFailedPost({
+      postId: id,
+      userId: req.user!.id,
+      clientIp: normalizeIp(req),
+    });
+    res.status(202).json({ aiPending });
   } catch (err) {
     next(err);
   }
