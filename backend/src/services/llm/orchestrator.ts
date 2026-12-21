@@ -348,15 +348,16 @@ async function defaultPersistAIFailure(input: {
 
   let postId: unknown;
   if (input.retryOfPostId) {
-    const updated = await PostModel.findByIdAndUpdate(
-      input.retryOfPostId,
+    // Atomic aiStatus guard ensures a stale retry never overwrites a succeeded reply.
+    const updated = await PostModel.findOneAndUpdate(
+      { _id: input.retryOfPostId, aiStatus: 'failed' },
       { $set: { content: '', aiStatus: 'failed', aiFailure } },
       { new: true },
     )
       .select('_id')
       .lean();
     if (!updated) {
-      throw new AppError(404, 'NOT_FOUND', 'Failed AI post not found');
+      throw new AppError(409, 'RETRY_CONFLICT', 'AI reply retry already completed or post not found');
     }
     postId = updated._id;
   } else {
@@ -471,8 +472,13 @@ function mapNodesToRouteTurns(nodes: ContextPostNode[]): ContextTurn[] {
   });
 }
 
+function isRetryConflict(err: unknown): boolean {
+  return err instanceof AppError && err.code === 'RETRY_CONFLICT';
+}
+
 class Orchestrator {
   private readonly activeJobs = new Set<Promise<void>>();
+  private readonly inFlightRetries = new Set<string>();
 
   async waitForIdle(): Promise<void> {
     while (this.activeJobs.size > 0) {
@@ -592,48 +598,63 @@ class Orchestrator {
       throw new AppError(400, 'POST_UNAVAILABLE', 'Target post is no longer available');
     }
 
-    const acquireCooldown =
-      deps.acquireRetryCooldown ??
-      (async (pid: string, ttl: number) => acquireInMemoryLock(`retry:cooldown:${pid}`, ttl));
-    if (!(await acquireCooldown(input.postId, RETRY_COOLDOWN_SEC))) {
-      throw new AppError(429, 'RATE_LIMITED', 'Please wait a few seconds before retrying');
+    if (this.inFlightRetries.has(failedPost.id)) {
+      throw new AppError(409, 'RETRY_CONFLICT', 'A retry for this AI reply is already in progress');
     }
+    this.inFlightRetries.add(failedPost.id);
 
-    const [ipAllowed, userLLMAllowed] = await Promise.all([
-      deps.checkIpLimit ? deps.checkIpLimit(input.clientIp) : Promise.resolve(true),
-      deps.checkUserLLMLimit ? deps.checkUserLLMLimit(input.userId) : Promise.resolve(true),
-    ]);
-    if (!ipAllowed || !userLLMAllowed) {
-      throw new AppError(429, 'RATE_LIMITED', 'AI rate limit reached — please try again shortly');
-    }
+    let jobStarted = false;
+    try {
+      const acquireCooldown =
+        deps.acquireRetryCooldown ??
+        (async (pid: string, ttl: number) => acquireInMemoryLock(`retry:cooldown:${pid}`, ttl));
+      if (!(await acquireCooldown(input.postId, RETRY_COOLDOWN_SEC))) {
+        throw new AppError(429, 'RATE_LIMITED', 'Please wait a few seconds before retrying');
+      }
 
-    const pendingId = crypto.randomUUID();
-    const triggerTag = failedPost.aiFailure.triggerTag;
-    aiStreamBus.initStream(pendingId, input.userId);
+      const [ipAllowed, userLLMAllowed] = await Promise.all([
+        deps.checkIpLimit ? deps.checkIpLimit(input.clientIp) : Promise.resolve(true),
+        deps.checkUserLLMLimit ? deps.checkUserLLMLimit(input.userId) : Promise.resolve(true),
+      ]);
+      if (!ipAllowed || !userLLMAllowed) {
+        throw new AppError(429, 'RATE_LIMITED', 'AI rate limit reached — please try again shortly');
+      }
 
-    const pending: PendingAIReplyDTO = {
-      pendingId,
-      targetPostId: failedPost.parentPostId,
-      triggerTag,
-      retryOfPostId: failedPost.id,
-    };
+      const pendingId = crypto.randomUUID();
+      const triggerTag = failedPost.aiFailure.triggerTag;
+      aiStreamBus.initStream(pendingId, input.userId);
 
-    const job = this.runSingleTag(
-      {
+      const pending: PendingAIReplyDTO = {
         pendingId,
-        tag: triggerTag,
-        triggerPost: parentPost,
         targetPostId: failedPost.parentPostId,
-        rootPostId: failedPost.rootPostId ?? failedPost.parentPostId,
-        triggerAuthorId: input.userId,
-        clientIp: input.clientIp,
+        triggerTag,
         retryOfPostId: failedPost.id,
-        skipRateLimitCheck: true,
-      },
-      deps,
-    );
-    this.trackJob(job);
-    return pending;
+      };
+
+      const job = this.runSingleTag(
+        {
+          pendingId,
+          tag: triggerTag,
+          triggerPost: parentPost,
+          targetPostId: failedPost.parentPostId,
+          rootPostId: failedPost.rootPostId ?? failedPost.parentPostId,
+          triggerAuthorId: input.userId,
+          clientIp: input.clientIp,
+          retryOfPostId: failedPost.id,
+          skipRateLimitCheck: true,
+        },
+        deps,
+      ).finally(() => {
+        this.inFlightRetries.delete(failedPost.id);
+      });
+      this.trackJob(job);
+      jobStarted = true;
+      return pending;
+    } finally {
+      if (!jobStarted) {
+        this.inFlightRetries.delete(failedPost.id);
+      }
+    }
   }
 
   private async runSingleTag(
@@ -657,6 +678,14 @@ class Orchestrator {
     const persistAISuccess = deps.persistAISuccess ?? defaultPersistAISuccess;
     const persistAIFailure = deps.persistAIFailure ?? defaultPersistAIFailure;
 
+    const handleRetryConflict = () => {
+      logger.warn('[ERROR]', 'Retry conflict: skipped failure overwrite for completed AI retry', {
+        tag: params.tag,
+        retryOfPostId: params.retryOfPostId,
+      });
+      aiStreamBus.emitError(params.pendingId, 'AI reply retry already completed');
+    };
+
     const failWithPost = async (opts: {
       aiUserId?: string;
       errorMessage: string;
@@ -677,6 +706,10 @@ class Orchestrator {
         });
         aiStreamBus.emitError(params.pendingId, opts.errorMessage, failedPost);
       } catch (persistErr) {
+        if (isRetryConflict(persistErr)) {
+          handleRetryConflict();
+          return;
+        }
         logger.error('[ERROR]', 'Failed to persist AI failure record', {
           error: persistErr instanceof Error ? persistErr.message : String(persistErr),
         });
@@ -1036,6 +1069,9 @@ class Orchestrator {
           });
           return;
         } catch (err) {
+          if (isRetryConflict(err)) {
+            throw err;
+          }
           const classified = classifyThrownError(provider, err);
           lastError = classified;
           attemptedProviders.push(provider);
@@ -1058,6 +1094,10 @@ class Orchestrator {
         attemptedProviders,
       });
     } catch (unexpected) {
+      if (isRetryConflict(unexpected)) {
+        handleRetryConflict();
+        return;
+      }
       logger.error('[ERROR]', 'Unexpected orchestrator error', {
         error: unexpected instanceof Error ? unexpected.message : String(unexpected),
         tag: params.tag,
