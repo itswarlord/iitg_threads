@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
 import { useToast } from '../components/common/Toast';
@@ -12,6 +13,7 @@ import { usePolling } from '../hooks/usePolling';
 import { usePostActions } from '../hooks/usePostActions';
 
 export default function Home() {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'foryou' | 'following'>('foryou');
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const { user, suggestions } = useAuth();
@@ -71,11 +73,16 @@ export default function Home() {
 
   const handleComposeSubmit = async (content: string): Promise<boolean> => {
     try {
-      const { post } = await createPost(content);
+      const { post, aiPending } = await createPost(content);
       if (post.createdAt > sinceRef.current) {
         sinceRef.current = post.createdAt;
       }
-      showToast('Your post was sent', 'success');
+      if (aiPending.length > 0) {
+        showToast('Post sent — streaming AI reply…', 'info');
+        navigate(`/post/${post.id}`, { state: { aiPending } });
+      } else {
+        showToast('Your post was sent', 'success');
+      }
       return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to send post', 'error');
