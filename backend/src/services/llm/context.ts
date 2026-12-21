@@ -486,13 +486,17 @@ function renderForBudget(
   };
 }
 
+export interface BuildContextInput {
+  targetPostId: string;
+  triggerPost: ContextPostNode;
+  agentTag: AITag;
+  targetProvider: ProviderId;
+  ancestors?: ContextPostNode[];
+  missingParent?: boolean;
+}
+
 export async function buildContext(
-  input: {
-    targetPostId: string;
-    triggerPost: ContextPostNode;
-    agentTag: AITag;
-    targetProvider: ProviderId;
-  },
+  input: BuildContextInput,
   deps?: ContextDeps,
 ): Promise<BuiltContext> {
   const fetchPostById = deps?.fetchPostById ?? defaultFetchPostById;
@@ -502,11 +506,24 @@ export async function buildContext(
   const parentId = idStr(input.triggerPost.parentPostId);
   const seedVisited = new Set<string>([triggerId]);
 
-  const { nodes: ancestorNodes, missingParent, visitedIds } = await walkBranchAncestors(
-    parentId,
-    seedVisited,
-    fetchPostById,
-  );
+  let ancestorNodes: ContextPostNode[];
+  let missingParent: boolean;
+  let visitedIds: Set<string>;
+  if (input.ancestors) {
+    ancestorNodes = input.ancestors;
+    missingParent = input.missingParent ?? false;
+    visitedIds = new Set<string>(seedVisited);
+    for (const node of ancestorNodes) {
+      const id = idStr(node._id);
+      if (id) visitedIds.add(id);
+    }
+  } else {
+    ({ nodes: ancestorNodes, missingParent, visitedIds } = await walkBranchAncestors(
+      parentId,
+      seedVisited,
+      fetchPostById,
+    ));
+  }
 
   // Locate nearest checkpoint along the branch (walking newest -> oldest)
   let checkpoint: { summary: string; throughDepth: number; mode: 'llm' | 'heuristic' } | null =

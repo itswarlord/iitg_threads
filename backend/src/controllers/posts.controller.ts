@@ -271,29 +271,24 @@ export async function getPostDetail(
     assertObjectId(id);
     const viewerId = req.user?.id;
 
-    const initial = await fetchPopulatedPostById(id);
-    if (!initial) {
-      throw new AppError(404, 'NOT_FOUND', 'Post not found');
-    }
+    let focal = (await PostModel.findOneAndUpdate(
+      { _id: id, deletedAt: null, aiStatus: { $ne: 'failed' } },
+      { $inc: { views: 1 } },
+      { new: true },
+    )
+      .populate(POST_POPULATE_PATHS)
+      .lean()) as unknown as SerializablePost | null;
 
-    if (
-      initial.aiStatus === 'failed' &&
-      String(initial.aiFailure?.triggerAuthorId ?? '') !== (viewerId ?? '')
-    ) {
-      throw new AppError(404, 'NOT_FOUND', 'Post not found');
-    }
-
-    let focal = initial;
-    if (!initial.deletedAt && initial.aiStatus !== 'failed') {
-      const incremented = (await PostModel.findOneAndUpdate(
-        { _id: id, deletedAt: null, aiStatus: { $ne: 'failed' } },
-        { $inc: { views: 1 } },
-        { new: true },
-      )
-        .populate(POST_POPULATE_PATHS)
-        .lean()) as unknown as SerializablePost | null;
-      if (incremented) {
-        focal = incremented;
+    if (!focal) {
+      focal = await fetchPopulatedPostById(id);
+      if (!focal) {
+        throw new AppError(404, 'NOT_FOUND', 'Post not found');
+      }
+      if (
+        focal.aiStatus === 'failed' &&
+        String(focal.aiFailure?.triggerAuthorId ?? '') !== (viewerId ?? '')
+      ) {
+        throw new AppError(404, 'NOT_FOUND', 'Post not found');
       }
     }
 

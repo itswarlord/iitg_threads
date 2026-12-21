@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AITag, ProviderId } from '@shared';
 import {
   buildAICacheKey,
+  CACHE_TTLS,
   createCacheService,
   type RedisLikeClient,
 } from '../../backend/src/services/cache.service';
@@ -96,37 +97,37 @@ function createFakeRedis(initialReady = true) {
       }
       return false;
     },
-    async zRemRangeByScore(key, min, max) {
+    async eval(_script, options) {
       maybeThrow();
-      pruneZset(key);
-      const z = zsets.get(key);
-      if (!z) return 0;
-      const minNum = min === '-inf' ? -Infinity : Number(min);
-      const maxNum = max === '+inf' ? Infinity : Number(max);
-      const before = z.entries.length;
-      z.entries = z.entries.filter((e) => e.score < minNum || e.score > maxNum);
-      return before - z.entries.length;
-    },
-    async zCard(key) {
-      maybeThrow();
-      pruneZset(key);
-      return zsets.get(key)?.entries.length ?? 0;
-    },
-    async zAdd(key, member) {
-      maybeThrow();
+      const key = options.keys[0];
+      const now = Number(options.arguments[0]);
+      const windowStart = Number(options.arguments[1]);
+      const maxPerMin = Number(options.arguments[2]);
+      const member = options.arguments[3];
+      const ttlMs = Number(options.arguments[4]);
+
       pruneZset(key);
       let z = zsets.get(key);
+      if (z) {
+        z.entries = z.entries.filter((e) => e.score > windowStart);
+      }
+      const count = z?.entries.length ?? 0;
+      if (count >= maxPerMin) {
+        if (z) z.expiresAt = nowMs + ttlMs;
+        return [0, count];
+      }
       if (!z) {
         z = { entries: [], expiresAt: null };
         zsets.set(key, z);
       }
-      const idx = z.entries.findIndex((e) => e.value === member.value);
+      const idx = z.entries.findIndex((e) => e.value === member);
       if (idx >= 0) {
-        z.entries[idx] = member;
-        return 0;
+        z.entries[idx] = { score: now, value: member };
+      } else {
+        z.entries.push({ score: now, value: member });
       }
-      z.entries.push(member);
-      return 1;
+      z.expiresAt = nowMs + ttlMs;
+      return [1, z.entries.length];
     },
   };
 
@@ -241,6 +242,27 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
     expect(await cache.acquireProbeLock('groq')).toBe(false);
   });
 
+  it('keeps CIRCUIT_PROBE_SEC >= 30 and holds the HALF_OPEN probe lock past 15s', async () => {
+    expect(CACHE_TTLS.CIRCUIT_PROBE_SEC).toBeGreaterThanOrEqual(30);
+
+    const fake = createFakeRedis(true);
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    await cache.recordProviderFailure('gemini', true);
+    fake.advanceSec(CACHE_TTLS.CIRCUIT_OPEN_SEC + 1);
+    expect(await cache.acquireProbeLock('gemini')).toBe(true);
+
+    fake.advanceSec(20);
+    expect(await cache.acquireProbeLock('gemini')).toBe(false);
+
+    fake.advanceSec(CACHE_TTLS.CIRCUIT_PROBE_SEC);
+    expect(await cache.acquireProbeLock('gemini')).toBe(true);
+  });
+
   it('enforces ZSET sliding-window rate limits and expires old entries after 60s', async () => {
     const fake = createFakeRedis(true);
     const cache = createCacheService({
@@ -285,7 +307,7 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
     });
   });
 
-  it('fails open when Redis is offline or throws and uses in-memory checkpoint lock fallback', async () => {
+  it('fails open when Redis is offline or throws and uses in-memory checkpoint lock and rate-limit fallbacks', async () => {
     const onBypass = vi.fn();
     const fake = createFakeRedis(false);
     const cache = createCacheService({
@@ -305,7 +327,22 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
       cooldownRemainingSec: 0,
     });
     expect(await cache.acquireProbeLock('gemini')).toBe(true);
-    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u1', 1)).toEqual({
+
+    // In-memory sliding-window rate-limit fallback still enforces quotas when Redis is offline
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u1', 2)).toEqual({
+      allowed: true,
+      remaining: 1,
+    });
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u1', 2)).toEqual({
+      allowed: true,
+      remaining: 0,
+    });
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u1', 2)).toEqual({
+      allowed: false,
+      remaining: 0,
+    });
+    fake.advanceSec(61);
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u1', 2)).toEqual({
       allowed: true,
       remaining: 1,
     });
@@ -321,6 +358,20 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
     fake.failNextCommand();
     expect(await cache.getCachedTrends()).toBeNull();
     expect(onBypass).toHaveBeenCalledTimes(1);
+
+    // Rate-limit eval error falls back to in-memory limiter and records bypass
+    fake.failNextCommand();
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u2', 1)).toEqual({
+      allowed: true,
+      remaining: 0,
+    });
+    expect(onBypass).toHaveBeenCalledTimes(2);
+    fake.failNextCommand();
+    expect(await cache.checkAndRecordRateLimit('ratelimit:ai:u2', 1)).toEqual({
+      allowed: false,
+      remaining: 0,
+    });
+    expect(onBypass).toHaveBeenCalledTimes(3);
   });
 
   it('never caches poisoned (empty) AI replies and caches valid entries with exact key', async () => {

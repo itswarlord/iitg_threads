@@ -278,6 +278,7 @@ import {
   type ForYouFeedCacheAdapter,
   type ForYouSnapshot,
 } from '../../backend/src/services/feed.service';
+import { aiStreamBus } from '../../backend/src/services/llm/aiStreamBus';
 
 function makeId(hexSuffix: number): mongoose.Types.ObjectId {
   return new mongoose.Types.ObjectId(hexSuffix.toString(16).padStart(24, '0'));
@@ -317,6 +318,7 @@ describe('gravity ranking, snapshot/offline pagination & tombstone rules', () =>
     db.posts.clear();
     db.metas.clear();
     db.notifications.clear();
+    aiStreamBus.clearAllForTests();
   });
 
   it('ranks high-engagement recent posts above stale low-engagement posts', () => {
@@ -536,5 +538,36 @@ describe('gravity ranking, snapshot/offline pagination & tombstone rules', () =>
     expect(db.posts.has(String(tombParent._id))).toBe(false);
     expect(db.posts.has(String(root._id))).toBe(true);
     expect(db.posts.get(String(root._id))?.repliesCount).toBe(0);
+  });
+
+  it('tombstones a post when an active aiStreamBus stream targets it, and hard-deletes once done', async () => {
+    const owner = makeId(1);
+    seedUser(owner, 'owner');
+
+    const activeTarget = seedPost({
+      _id: makeId(801),
+      author: owner,
+      content: 'Waiting on @grok',
+    });
+    const completedTarget = seedPost({
+      _id: makeId(802),
+      author: owner,
+      content: 'Done with @grok',
+    });
+
+    aiStreamBus.initStream('stream-active', String(owner), String(activeTarget._id));
+    expect(aiStreamBus.hasActiveStreamForTarget(String(activeTarget._id))).toBe(true);
+
+    const activeResult = await deletePostWithTombstone(String(activeTarget._id), String(owner));
+    expect(activeResult).toEqual({ deletedId: String(activeTarget._id), mode: 'tombstone' });
+    expect(db.posts.get(String(activeTarget._id))?.deletedAt).toBeInstanceOf(Date);
+
+    aiStreamBus.initStream('stream-done', String(owner), String(completedTarget._id));
+    aiStreamBus.emitError('stream-done', 'temporary error');
+    expect(aiStreamBus.hasActiveStreamForTarget(String(completedTarget._id))).toBe(false);
+
+    const doneResult = await deletePostWithTombstone(String(completedTarget._id), String(owner));
+    expect(doneResult).toEqual({ deletedId: String(completedTarget._id), mode: 'hard' });
+    expect(db.posts.has(String(completedTarget._id))).toBe(false);
   });
 });

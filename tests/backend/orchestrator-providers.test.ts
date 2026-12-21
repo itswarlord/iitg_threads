@@ -8,6 +8,7 @@ import { parseSSEStream } from '../../backend/src/services/llm/providers/ssePars
 import { aiStreamBus } from '../../backend/src/services/llm/aiStreamBus';
 import { AppError } from '../../backend/src/middleware/errorHandler';
 import { PostModel } from '../../backend/src/models/Post';
+import { logger } from '../../backend/src/utils/logger';
 import {
   orchestrator,
   stripLeadingSpeakerTag,
@@ -1041,6 +1042,138 @@ describe('orchestrator multi-tag execution, failover, failure persistence & retr
       expect(snap?.error?.failedPost).toBeUndefined();
     } finally {
       findOneAndUpdateSpy.mockRestore();
+    }
+  });
+
+  it('tracks skipped HALF_OPEN providers without logging from: undefined and emits busy message when all skipped', async () => {
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const fetchPostById = vi.fn(async (id: string) => {
+        if (id === 'root-probe-1') {
+          return {
+            _id: 'root-probe-1',
+            author: { handle: 'alice', name: 'Alice', isAI: false },
+            content: 'Root discussion',
+            parentPostId: null,
+            rootPostId: null,
+            repostOf: null,
+          };
+        }
+        return null;
+      });
+
+      // 1) Primary probe busy -> fallback runs with from: 'gemini', not undefined; ancestor walked once
+      const { deps: fallbackDeps } = createInMemoryOrchestratorDeps({
+        configuredProviders: new Set(['gemini', 'groq']),
+        tryClaimHalfOpenProbe: async (provider) => provider !== 'gemini',
+        contextDeps: {
+          fetchPostById,
+          fetchDirectReplies: async () => [],
+        },
+        adapters: {
+          gemini: {
+            provider: 'gemini',
+            isConfigured: () => true,
+            resolveModel: () => 'gemini-2.5-flash',
+            generateStream: async () => {
+              throw new Error('gemini should be skipped when HALF_OPEN probe denied');
+            },
+          },
+          groq: {
+            provider: 'groq',
+            isConfigured: () => true,
+            resolveModel: (req) => (req?.groqTier === 'reason' ? 'llama-reason' : 'llama-fast'),
+            generateStream: async () => ({
+              content: 'Handled by fallback',
+              modelUsed: 'llama-reason',
+              promptTokens: 10,
+              completionTokens: 4,
+            }),
+          },
+        },
+      });
+
+      const fallbackPending = await orchestrator.triggerForPost(
+        {
+          post: {
+            _id: 'reply-probe-1',
+            author: { handle: 'alice', name: 'Alice', isAI: false },
+            content: '@grok fix `TypeError` in handler',
+            parentPostId: 'root-probe-1',
+            rootPostId: 'root-probe-1',
+            repostOf: null,
+          },
+          triggerAuthorId: 'user-1',
+          triggerAuthorHandle: 'alice',
+          aiTags: ['grok'],
+          clientIp: '127.0.0.1',
+        },
+        fallbackDeps,
+      );
+      await orchestrator.waitForIdle();
+
+      const fallbackSnap = aiStreamBus.getSnapshot(fallbackPending[0].pendingId);
+      expect(fallbackSnap?.finalPost?.aiMeta?.providerUsed).toBe('groq');
+      expect(fetchPostById).toHaveBeenCalledTimes(1);
+
+      const fallbackLogCall = warnSpy.mock.calls.find((call) => call[0] === '[GROK FALLBACK]');
+      expect(fallbackLogCall).toBeDefined();
+      expect(fallbackLogCall?.[2]).toMatchObject({
+        from: 'gemini',
+        to: 'groq',
+        reason: 'half_open_probe_busy',
+      });
+
+      // 2) All providers probe-busy -> clean busy failure message instead of generic error
+      const { deps: busyDeps } = createInMemoryOrchestratorDeps({
+        configuredProviders: new Set(['gemini', 'groq']),
+        tryClaimHalfOpenProbe: async () => false,
+        adapters: {
+          gemini: {
+            provider: 'gemini',
+            isConfigured: () => true,
+            resolveModel: () => 'gemini-2.5-flash',
+            generateStream: async () => {
+              throw new Error('should not run');
+            },
+          },
+          groq: {
+            provider: 'groq',
+            isConfigured: () => true,
+            resolveModel: () => 'llama-fast',
+            generateStream: async () => {
+              throw new Error('should not run');
+            },
+          },
+        },
+      });
+
+      const busyPending = await orchestrator.triggerForPost(
+        {
+          post: {
+            _id: 'post-probe-busy',
+            author: { handle: 'alice', name: 'Alice', isAI: false },
+            content: '@grok explain DNS',
+            parentPostId: null,
+            rootPostId: null,
+            repostOf: null,
+          },
+          triggerAuthorId: 'user-1',
+          triggerAuthorHandle: 'alice',
+          aiTags: ['grok'],
+          clientIp: '127.0.0.1',
+        },
+        busyDeps,
+      );
+      await orchestrator.waitForIdle();
+
+      const busySnap = aiStreamBus.getSnapshot(busyPending[0].pendingId);
+      expect(busySnap?.done).toBe(true);
+      expect(busySnap?.error?.message).toBe('AI provider is temporarily busy — please retry in a moment');
+      expect(busySnap?.error?.failedPost?.aiFailure?.retryable).toBe(true);
+      expect(busySnap?.error?.failedPost?.aiFailure?.attemptedProviders).toEqual([]);
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
@@ -19,6 +19,7 @@ export default function Home() {
   const { user, suggestions } = useAuth();
   const {
     feedPosts,
+    feedTab,
     feedNextCursor,
     feedLoading,
     feedLoadingMore,
@@ -31,25 +32,12 @@ export default function Home() {
   const { showToast } = useToast();
   const actions = usePostActions();
 
-  const sinceRef = useRef<string>(new Date().toISOString());
-
-  // For You is gravity-ranked, so the newest post may not be loaded[0].
-  const latestCreatedAt = (items: Array<{ createdAt: string }>): string => {
-    if (items.length === 0) return new Date().toISOString();
-    return items.reduce((latest, item) =>
-      Date.parse(item.createdAt) > Date.parse(latest) ? item.createdAt : latest,
-    items[0].createdAt);
-  };
-
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
     (async () => {
       try {
-        const loaded = await loadFeed(tab);
-        if (!cancelled) {
-          sinceRef.current = latestCreatedAt(loaded);
-        }
+        await loadFeed(tab);
       } catch (error) {
         if (!cancelled) {
           showToast(error instanceof Error ? error.message : 'Unable to load feed', 'error');
@@ -62,7 +50,7 @@ export default function Home() {
   }, [user?.id, tab, loadFeed, showToast]);
 
   const pollFetcher = useCallback(async () => {
-    return pollNewPostsCount(tab, sinceRef.current);
+    return pollNewPostsCount(tab);
   }, [pollNewPostsCount, tab]);
 
   const { pendingCount, clearPending } = usePolling({
@@ -71,12 +59,15 @@ export default function Home() {
     fetcher: pollFetcher,
   });
 
+  const switchTab = (key: 'foryou' | 'following') => {
+    setTab(key);
+    setFocusedIndex(null);
+    clearPending();
+  };
+
   const handleComposeSubmit = async (content: string): Promise<boolean> => {
     try {
       const { post, aiPending } = await createPost(content);
-      if (post.createdAt > sinceRef.current) {
-        sinceRef.current = post.createdAt;
-      }
       if (aiPending.length > 0) {
         showToast('Post sent — streaming AI reply…', 'info');
         navigate(`/post/${post.id}`, { state: { aiPending } });
@@ -93,8 +84,7 @@ export default function Home() {
   const handleShowNewPosts = async () => {
     clearPending();
     try {
-      const loaded = await loadFeed(tab);
-      sinceRef.current = latestCreatedAt(loaded);
+      await loadFeed(tab);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to refresh feed', 'error');
@@ -126,11 +116,7 @@ export default function Home() {
             <button
               key={key}
               type="button"
-              onClick={() => {
-                setTab(key);
-                setFocusedIndex(null);
-                clearPending();
-              }}
+              onClick={() => switchTab(key)}
               className="relative flex h-[53px] items-center justify-center text-[15px] transition-colors hover:bg-[#EFF3F4]/70"
             >
               <span className={active ? 'font-bold text-[#0F1419]' : 'font-medium text-[#536471]'}>
@@ -164,7 +150,7 @@ export default function Home() {
         </button>
       )}
 
-      {feedLoading && feedPosts.length === 0 ? (
+      {feedTab !== tab || (feedLoading && feedPosts.length === 0) ? (
         <div className="divide-y divide-[#EFF3F4]">
           {[0, 1, 2].map((idx) => (
             <div key={idx} className="flex gap-3 px-4 py-4">
@@ -190,7 +176,7 @@ export default function Home() {
             tab === 'following' ? (
               <button
                 type="button"
-                onClick={() => setTab('foryou')}
+                onClick={() => switchTab('foryou')}
                 className="rounded-full bg-[#1D9BF0] px-5 py-2 text-[14px] font-bold text-white hover:bg-[#1A8CD8]"
               >
                 Browse For You

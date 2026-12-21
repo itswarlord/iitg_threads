@@ -51,8 +51,30 @@ export default function PostDetail() {
   const [pendingReplies, setPendingReplies] = useState<PendingAIReplyDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const consumedLocationKeyRef = useRef<string | null>(null);
+  const repostMenuRef = useRef<HTMLDivElement>(null);
+  const replySectionRef = useRef<HTMLElement>(null);
   const postsByIdRef = useRef(postsById);
   postsByIdRef.current = postsById;
+
+  useEffect(() => {
+    if (!repostMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (repostMenuRef.current && !repostMenuRef.current.contains(event.target as Node)) {
+        setRepostMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setRepostMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [repostMenuOpen]);
 
   const addPendingReplies = useCallback((items: PendingAIReplyDTO[]) => {
     if (items.length === 0) return;
@@ -206,6 +228,17 @@ export default function PostDetail() {
 
   const triggerTagShortcut = (tag: AITag) => {
     setExternalInsert((prev) => ({ token: `@${tag}`, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const handleFocusReply = () => {
+    if (!user) {
+      showToast('Please sign in first', 'error');
+      return;
+    }
+    const section = replySectionRef.current;
+    if (!section) return;
+    section.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    section.querySelector('textarea')?.focus();
   };
 
   const handleReplySubmit = async (content: string): Promise<boolean> => {
@@ -466,15 +499,17 @@ export default function PostDetail() {
                 <button
                   type="button"
                   aria-label={`Reply (${post.repliesCount})`}
+                  onClick={handleFocusReply}
                   className="rounded-full p-2 hover:bg-[#1D9BF0]/10 hover:text-[#1D9BF0]"
                 >
                   <MessageCircle className="h-5 w-5" />
                 </button>
 
-                <div className="relative">
+                <div className="relative" ref={repostMenuRef}>
                   <button
                     type="button"
                     aria-label={`Repost (${post.repostsCount})`}
+                    aria-expanded={repostMenuOpen}
                     onClick={() => setRepostMenuOpen((prev) => !prev)}
                     className={`rounded-full p-2 hover:bg-[#00BA7C]/10 ${
                       post.repostedByMe ? 'text-[#00BA7C]' : 'hover:text-[#00BA7C]'
@@ -536,7 +571,7 @@ export default function PostDetail() {
           )}
 
           {!post.deleted && user && (
-            <section className="border-b border-[#EFF3F4] bg-white">
+            <section ref={replySectionRef} className="border-b border-[#EFF3F4] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 text-[13px] text-[#536471]">
                 <span>
                   Replying to{' '}

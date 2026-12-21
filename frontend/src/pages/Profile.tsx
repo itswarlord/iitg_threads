@@ -42,6 +42,7 @@ export default function Profile() {
       userPickedTabRef.current = false;
       setProfileUser(null);
       setPostIds([]);
+      setEditOpen(false);
       setLoading(false);
       return;
     }
@@ -51,6 +52,7 @@ export default function Profile() {
       userPickedTabRef.current = false;
       setProfileUser(null);
       setPostIds([]);
+      setEditOpen(false);
       if (tab !== 'posts') {
         setLoading(true);
         setTab('posts');
@@ -95,6 +97,18 @@ export default function Profile() {
       cancelled = true;
     };
   }, [handle, tab, user?.id, ingestPosts]);
+
+  useEffect(() => {
+    if (!editOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setEditOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editOpen]);
 
   const isOwner = Boolean(user && profileUser && user.id === profileUser.id);
   const displayUser = isOwner && user ? { ...user, ...profileUser! } : profileUser;

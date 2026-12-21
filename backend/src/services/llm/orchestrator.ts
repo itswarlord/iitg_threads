@@ -543,7 +543,7 @@ class Orchestrator {
 
     const pendingList: PendingAIReplyDTO[] = tags.map((tag) => {
       const pendingId = crypto.randomUUID();
-      aiStreamBus.initStream(pendingId, input.triggerAuthorId);
+      aiStreamBus.initStream(pendingId, input.triggerAuthorId, postId);
       return {
         pendingId,
         targetPostId: postId,
@@ -622,7 +622,7 @@ class Orchestrator {
 
       const pendingId = crypto.randomUUID();
       const triggerTag = failedPost.aiFailure.triggerTag;
-      aiStreamBus.initStream(pendingId, input.userId);
+      aiStreamBus.initStream(pendingId, input.userId, failedPost.parentPostId);
 
       const pending: PendingAIReplyDTO = {
         pendingId,
@@ -769,10 +769,11 @@ class Orchestrator {
 
       const parentId = idStr(params.triggerPost.parentPostId);
       const fetchById = deps.contextDeps?.fetchPostById ?? defaultFetchPostById;
+      let walkedAncestors: Awaited<ReturnType<typeof walkBranchAncestors>> | undefined;
       let routeAncestors: ContextTurn[] = [];
       if (parentId) {
-        const walked = await walkBranchAncestors(parentId, new Set([params.targetPostId]), fetchById);
-        routeAncestors = mapNodesToRouteTurns(walked.nodes);
+        walkedAncestors = await walkBranchAncestors(parentId, new Set([params.targetPostId]), fetchById);
+        routeAncestors = mapNodesToRouteTurns(walkedAncestors.nodes);
       }
 
       const decision = decideRoute({
@@ -904,6 +905,12 @@ class Orchestrator {
           triggerPost: params.triggerPost,
           agentTag: params.tag,
           targetProvider: decision.primaryProvider,
+          ...(walkedAncestors
+            ? {
+                ancestors: walkedAncestors.nodes,
+                missingParent: walkedAncestors.missingParent,
+              }
+            : {}),
         },
         deps.contextDeps,
       );
@@ -917,6 +924,7 @@ class Orchestrator {
 
       const candidates = [decision.primaryProvider, ...decision.fallbackChain];
       const attemptedProviders: ProviderId[] = [];
+      const skippedProviders: ProviderId[] = [];
       let lastError: unknown = null;
 
       for (let idx = 0; idx < candidates.length; idx += 1) {
@@ -926,7 +934,10 @@ class Orchestrator {
 
         if (deps.tryClaimHalfOpenProbe) {
           const probeAllowed = await deps.tryClaimHalfOpenProbe(provider);
-          if (!probeAllowed) continue;
+          if (!probeAllowed) {
+            skippedProviders.push(provider);
+            continue;
+          }
         }
 
         const isFallback = idx > 0;
@@ -935,10 +946,16 @@ class Orchestrator {
           : baseContext;
 
         if (isFallback) {
-          logger.warn('[GROK FALLBACK]', `Falling back to ${provider} for @${params.tag}`, {
-            from: attemptedProviders[attemptedProviders.length - 1],
-            to: provider,
-          });
+          const previousProvider =
+            attemptedProviders[attemptedProviders.length - 1] ??
+            skippedProviders[skippedProviders.length - 1];
+          if (previousProvider) {
+            logger.warn('[GROK FALLBACK]', `Falling back to ${provider} for @${params.tag}`, {
+              from: previousProvider,
+              to: provider,
+              ...(attemptedProviders.length === 0 ? { reason: 'half_open_probe_busy' } : {}),
+            });
+          }
         }
 
         const groqTier: 'fast' | 'reason' | undefined =
@@ -1084,7 +1101,10 @@ class Orchestrator {
         }
       }
 
-      const errorMessage = toSafeFailureMessage(lastError);
+      const errorMessage =
+        lastError === null && skippedProviders.length > 0
+          ? 'AI provider is temporarily busy — please retry in a moment'
+          : toSafeFailureMessage(lastError);
       const retryable =
         !(lastError instanceof ProviderError) || lastError.kind !== 'bad_request';
       await failWithPost({
