@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { PostDTO } from '@shared';
+import type { PendingAIReplyDTO, PostDTO } from '@shared';
 import { useToast } from '../components/common/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
@@ -52,14 +52,16 @@ export function usePostActions() {
         },
         'Post deleted',
       ),
-    handleRetryAI: async (postId: string) => {
-      await runAction(
-        'retry AI reply',
-        async () => {
-          await retryFailedAI(postId);
-        },
-        'AI retry requested',
-      );
+    handleRetryAI: async (postId: string): Promise<PendingAIReplyDTO | null> => {
+      if (!requireUser('retry AI reply')) return null;
+      try {
+        const pending = await retryFailedAI(postId);
+        showToast('AI retry requested', 'success');
+        return pending;
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Unable to retry AI reply', 'error');
+        return null;
+      }
     },
     handleNavigatePost: (postId: string) => navigate(`/post/${postId}`),
     handleHashtagClick: (tag: string) => navigate(`/explore?q=${encodeURIComponent(`#${tag}`)}`),

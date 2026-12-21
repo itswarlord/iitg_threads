@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, Cpu, Gauge, ShieldCheck, Sparkles, Zap } from 'lucide-react';
-import type { PostDTO, ProviderHealthDTO, RoutingDecisionDTO } from '@shared';
+import { Activity, Cpu, Gauge, RefreshCw, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import type { ProviderHealthDTO, RoutingDecisionDTO, TestRouteInput } from '@shared';
+import { apiRequest } from '../api/client';
 import { AppShell } from '../components/layout/AppShell';
 import { useFeed } from '../context/FeedContext';
 import { formatRelativeTime } from '../utils/format';
-import { scoreMockRoute } from '../utils/mockRouter';
 
 const CIRCUIT_BADGE_CLASS: Record<ProviderHealthDTO['circuitState'], string> = {
   CLOSED: 'bg-[#00BA7C]/15 text-[#008A5C]',
@@ -17,12 +17,12 @@ const PRESET_PROMPTS = [
   { label: 'Coding debug', prompt: 'Fix TypeError in async function ```const x = await fetch()```' },
   { label: 'Quick Q&A', prompt: 'What is the CAP theorem in one line?' },
   { label: 'Creative pitch', prompt: 'Write a punchy launch tagline for @grok' },
-  { label: 'Follow-up (+3)', prompt: 'Why did that fail?', parentPostId: 'post-thread-9' },
+  { label: 'Follow-up (+3)', prompt: 'Why did that fail?' },
 ];
 
 export default function Grok() {
   const navigate = useNavigate();
-  const { telemetry, postsById, refreshTelemetry } = useFeed();
+  const { telemetry, refreshTelemetry } = useFeed();
 
   useEffect(() => {
     void refreshTelemetry();
@@ -32,6 +32,8 @@ export default function Grok() {
   const [parentPostId, setParentPostId] = useState('');
   const [decision, setDecision] = useState<RoutingDecisionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [testingRoute, setTestingRoute] = useState(false);
 
   const totalProviderCalls = Math.max(
     1,
@@ -41,27 +43,43 @@ export default function Grok() {
     ? Math.round((telemetry.cacheHits / telemetry.totalAIReplies) * 100)
     : 0;
 
-  const handleTestRoute = (e: React.FormEvent) => {
+  const handleRefreshTelemetry = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await refreshTelemetry();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleTestRoute = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!prompt.trim()) {
+    const trimmedContent = prompt.trim();
+    if (!trimmedContent) {
       setError('Enter a prompt to run the deterministic router.');
       return;
     }
 
+    const payload: TestRouteInput = { content: trimmedContent };
     const trimmedParent = parentPostId.trim();
-    const ancestors: PostDTO[] = [];
-    const seen = new Set<string>();
-    let cursorId: string | null = trimmedParent || null;
-    while (cursorId && ancestors.length < 30 && !seen.has(cursorId)) {
-      seen.add(cursorId);
-      const item = postsById[cursorId];
-      if (!item) break;
-      ancestors.unshift(item);
-      cursorId = item.parentPostId;
+    if (trimmedParent) {
+      payload.parentPostId = trimmedParent;
     }
 
-    setDecision(scoreMockRoute(prompt, telemetry.providers, ancestors));
+    setTestingRoute(true);
+    try {
+      const res = await apiRequest<{ decision: RoutingDecisionDTO }>('/api/grok/test-route', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setDecision(res.decision);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to preview route');
+    } finally {
+      setTestingRoute(false);
+    }
   };
 
   return (
@@ -74,6 +92,16 @@ export default function Grok() {
             Deterministic multi-LLM routing, 3-state circuit breakers & telemetry
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void handleRefreshTelemetry()}
+          disabled={refreshing}
+          aria-label="Refresh telemetry"
+          className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#CFD9DE] bg-white px-3 py-1.5 text-[13px] font-bold text-[#0F1419] transition-colors hover:bg-[#EFF3F4] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing…' : 'Refresh'}
+        </button>
       </div>
 
       <div className="space-y-6 p-4">
@@ -197,7 +225,7 @@ export default function Grok() {
                 type="button"
                 onClick={() => {
                   setPrompt(preset.prompt);
-                  setParentPostId(preset.parentPostId ?? '');
+                  setParentPostId('');
                 }}
                 className="rounded-full border border-[#CFD9DE] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0F1419] hover:bg-[#EFF3F4]"
               >
@@ -226,9 +254,10 @@ export default function Grok() {
               />
               <button
                 type="submit"
-                className="rounded-full bg-[#0F1419] px-5 py-2 text-[14px] font-bold text-white transition-colors hover:bg-[#272C30]"
+                disabled={testingRoute}
+                className="rounded-full bg-[#0F1419] px-5 py-2 text-[14px] font-bold text-white transition-colors hover:bg-[#272C30] disabled:opacity-50"
               >
-                Test Route
+                {testingRoute ? 'Testing…' : 'Test Route'}
               </button>
             </div>
           </form>

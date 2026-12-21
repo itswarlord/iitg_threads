@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bookmark,
@@ -10,7 +10,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AITag, PostDTO } from '@shared';
+import type { AITag, PendingAIReplyDTO, PostDTO } from '@shared';
 import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { ConfirmModal } from '../components/common/ConfirmModal';
@@ -22,15 +22,18 @@ import { GrokXRayPill } from '../components/post/GrokXRayPill';
 import { PostCard } from '../components/post/PostCard';
 import { PostComposer } from '../components/post/PostComposer';
 import { QuoteModal } from '../components/post/QuoteModal';
+import { StreamingReplyCard } from '../components/post/StreamingReplyCard';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { usePostActions } from '../hooks/usePostActions';
+import { useSSE } from '../hooks/useSSE';
 import { formatCount, formatFullTimestamp } from '../utils/format';
 
 const QUICK_AI_TAGS: AITag[] = ['grok', 'gemini', 'groq', 'openrouter'];
 
 export default function PostDetail() {
   const { id = '' } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { user, suggestions } = useAuth();
   const { postsById, ingestPosts, replyToPost, trends } = useFeed();
@@ -44,7 +47,40 @@ export default function PostDetail() {
   const [focalId, setFocalId] = useState<string | null>(null);
   const [ancestorIds, setAncestorIds] = useState<string[]>([]);
   const [replyIds, setReplyIds] = useState<string[]>([]);
+  const [nestedReplyIdsByParent, setNestedReplyIdsByParent] = useState<Record<string, string[]>>({});
+  const [pendingReplies, setPendingReplies] = useState<PendingAIReplyDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const consumedLocationKeyRef = useRef<string | null>(null);
+
+  const addPendingReplies = useCallback((items: PendingAIReplyDTO[]) => {
+    if (items.length === 0) return;
+    setPendingReplies((prev) => {
+      const seen = new Set(prev.map((item) => item.pendingId));
+      const added = items.filter((item) => !seen.has(item.pendingId));
+      return added.length > 0 ? [...prev, ...added] : prev;
+    });
+  }, []);
+
+  const removePendingReply = useCallback((pendingId: string) => {
+    setPendingReplies((prev) => prev.filter((item) => item.pendingId !== pendingId));
+  }, []);
+
+  useEffect(() => {
+    if (consumedLocationKeyRef.current === location.key) return;
+    consumedLocationKeyRef.current = location.key;
+
+    const state = location.state as { aiPending?: PendingAIReplyDTO[] } | null;
+    const incoming = Array.isArray(state?.aiPending)
+      ? state.aiPending.filter((item) => item && item.pendingId && item.targetPostId === id)
+      : [];
+
+    setPendingReplies((prev) => {
+      const kept = prev.filter((item) => item.targetPostId === id);
+      if (incoming.length === 0) return kept;
+      const seen = new Set(kept.map((item) => item.pendingId));
+      return [...kept, ...incoming.filter((item) => !seen.has(item.pendingId))];
+    });
+  }, [id, location.key, location.state]);
 
   useEffect(() => {
     if (!id) {
@@ -55,6 +91,11 @@ export default function PostDetail() {
 
     let cancelled = false;
     setLoading(true);
+    setFocalId(null);
+    setAncestorIds([]);
+    setReplyIds([]);
+    setNestedReplyIdsByParent({});
+
     (async () => {
       try {
         const res = await apiRequest<{
@@ -66,7 +107,11 @@ export default function PostDetail() {
         ingestPosts([res.post, ...res.ancestors, ...res.replies]);
         setFocalId(res.post.id);
         setAncestorIds(res.ancestors.map((a) => a.id));
-        setReplyIds(res.replies.map((r) => r.id));
+        setReplyIds((prev) => {
+          const fetched = res.replies.map((r) => r.id);
+          const seen = new Set(fetched);
+          return [...fetched, ...prev.filter((rid) => !seen.has(rid))];
+        });
       } catch {
         if (!cancelled) {
           setFocalId(null);
@@ -84,6 +129,59 @@ export default function PostDetail() {
       cancelled = true;
     };
   }, [id, user?.id, ingestPosts]);
+
+  const { streamsById } = useSSE(pendingReplies, {
+    onDone: (pending, donePost) => {
+      const prevExisting = postsById[donePost.id];
+      const focalPost = focalId ? postsById[focalId] : null;
+      const shouldIncrementFocal =
+        donePost.parentPostId === id &&
+        Boolean(focalPost) &&
+        (!prevExisting || prevExisting.aiStatus === 'failed');
+
+      if (shouldIncrementFocal && focalPost) {
+        ingestPosts([donePost, { ...focalPost, repliesCount: focalPost.repliesCount + 1 }]);
+      } else {
+        ingestPosts([donePost]);
+      }
+
+      if (donePost.parentPostId === id || !donePost.parentPostId) {
+        setReplyIds((prev) => (prev.includes(donePost.id) ? prev : [...prev, donePost.id]));
+      } else {
+        const parentId = donePost.parentPostId;
+        setNestedReplyIdsByParent((prev) => {
+          const existing = prev[parentId] ?? [];
+          if (existing.includes(donePost.id)) return prev;
+          return { ...prev, [parentId]: [...existing, donePost.id] };
+        });
+      }
+      removePendingReply(pending.pendingId);
+    },
+    onError: (pending, errData) => {
+      const failedPost = errData.failedPost;
+      const isTriggerAuthor =
+        Boolean(user) &&
+        (!failedPost?.aiFailure?.triggerAuthorId ||
+          failedPost.aiFailure.triggerAuthorId === user?.id);
+
+      if (failedPost && isTriggerAuthor) {
+        ingestPosts([failedPost]);
+        if (failedPost.parentPostId === id || !failedPost.parentPostId) {
+          setReplyIds((prev) => (prev.includes(failedPost.id) ? prev : [...prev, failedPost.id]));
+        } else {
+          const parentId = failedPost.parentPostId;
+          setNestedReplyIdsByParent((prev) => {
+            const existing = prev[parentId] ?? [];
+            if (existing.includes(failedPost.id)) return prev;
+            return { ...prev, [parentId]: [...existing, failedPost.id] };
+          });
+        }
+      } else {
+        showToast(errData.message || 'AI generation failed', 'error');
+      }
+      removePendingReply(pending.pendingId);
+    },
+  });
 
   const post = focalId ? postsById[focalId] ?? null : null;
   const ancestors = ancestorIds
@@ -104,7 +202,7 @@ export default function PostDetail() {
       const { post: reply, aiPending } = await replyToPost(post.id, content);
       setReplyIds((prev) => (prev.includes(reply.id) ? prev : [...prev, reply.id]));
       if (aiPending.length > 0) {
-        // Task 8B will subscribe to SSE streams for each PendingAIReplyDTO
+        addPendingReplies(aiPending);
       }
       showToast('Reply posted', 'success');
       return true;
@@ -112,6 +210,60 @@ export default function PostDetail() {
       showToast(error instanceof Error ? error.message : 'Unable to post reply', 'error');
       return false;
     }
+  };
+
+  const handleRetryAI = async (failedPostId: string) => {
+    const pending = await actions.handleRetryAI(failedPostId);
+    if (pending) {
+      addPendingReplies([pending]);
+    }
+  };
+
+  const renderReplyItem = (reply: PostDTO, parentHandle?: string, isNested = false) => {
+    const activeRetry = pendingReplies.find((item) => item.retryOfPostId === reply.id);
+    if (activeRetry) {
+      const stream = streamsById[activeRetry.pendingId];
+      return (
+        <div key={activeRetry.pendingId} className={isNested ? 'border-l-2 border-[#EFF3F4] pl-4' : ''}>
+          <StreamingReplyCard
+            triggerTag={activeRetry.triggerTag}
+            content={stream?.content ?? ''}
+            meta={stream?.meta}
+          />
+        </div>
+      );
+    }
+
+    if (
+      reply.aiStatus === 'failed' &&
+      (!user || (reply.aiFailure?.triggerAuthorId && reply.aiFailure.triggerAuthorId !== user.id))
+    ) {
+      return null;
+    }
+
+    return (
+      <div key={reply.id} className={isNested ? 'border-l-2 border-[#EFF3F4] pl-4' : ''}>
+        <PostCard
+          post={reply}
+          replyingToHandle={parentHandle}
+          onLike={actions.handleLike}
+          onRepost={actions.handleRepost}
+          onQuote={actions.handleQuote}
+          onBookmark={actions.handleBookmark}
+          onDelete={actions.canDelete(reply) ? actions.handleDelete : undefined}
+          onRetryAI={
+            reply.aiStatus === 'failed' &&
+            user &&
+            (!reply.aiFailure?.triggerAuthorId || reply.aiFailure.triggerAuthorId === user.id)
+              ? handleRetryAI
+              : undefined
+          }
+          onNavigate={actions.handleNavigatePost}
+          onHashtagClick={actions.handleHashtagClick}
+          onMentionClick={actions.handleMentionClick}
+        />
+      </div>
+    );
   };
 
   return (
@@ -412,22 +564,48 @@ export default function PostDetail() {
           )}
 
           <div>
-            {replies.map((reply) => (
-              <PostCard
-                key={reply.id}
-                post={reply}
-                replyingToHandle={post.author?.handle}
-                onLike={actions.handleLike}
-                onRepost={actions.handleRepost}
-                onQuote={actions.handleQuote}
-                onBookmark={actions.handleBookmark}
-                onDelete={actions.canDelete(reply) ? actions.handleDelete : undefined}
-                onRetryAI={actions.handleRetryAI}
-                onNavigate={actions.handleNavigatePost}
-                onHashtagClick={actions.handleHashtagClick}
-                onMentionClick={actions.handleMentionClick}
-              />
-            ))}
+            {replies.map((reply) => {
+              const nestedReplies = (nestedReplyIdsByParent[reply.id] ?? [])
+                .map((nid) => postsById[nid])
+                .filter((item): item is PostDTO => Boolean(item));
+              const nestedStreaming = pendingReplies.filter(
+                (item) => item.targetPostId === reply.id && !item.retryOfPostId,
+              );
+
+              return (
+                <div key={reply.id}>
+                  {renderReplyItem(reply, post.author?.handle)}
+                  {nestedReplies.map((nested) =>
+                    renderReplyItem(nested, reply.author?.handle, true),
+                  )}
+                  {nestedStreaming.map((pending) => {
+                    const stream = streamsById[pending.pendingId];
+                    return (
+                      <div key={pending.pendingId} className="border-l-2 border-[#EFF3F4] pl-4">
+                        <StreamingReplyCard
+                          triggerTag={pending.triggerTag}
+                          content={stream?.content ?? ''}
+                          meta={stream?.meta}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {pendingReplies
+              .filter((item) => item.targetPostId === post.id && !item.retryOfPostId)
+              .map((pending) => {
+                const stream = streamsById[pending.pendingId];
+                return (
+                  <StreamingReplyCard
+                    key={pending.pendingId}
+                    triggerTag={pending.triggerTag}
+                    content={stream?.content ?? ''}
+                    meta={stream?.meta}
+                  />
+                );
+              })}
           </div>
 
           <ConfirmModal

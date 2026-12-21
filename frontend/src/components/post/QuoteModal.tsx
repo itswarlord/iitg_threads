@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { PostDTO } from '@shared';
 import { useAuth } from '../../context/AuthContext';
@@ -12,6 +13,7 @@ interface QuoteModalProps {
 }
 
 export function QuoteModal({ post, onClose }: QuoteModalProps) {
+  const navigate = useNavigate();
   const { user, suggestions } = useAuth();
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
@@ -32,9 +34,14 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
 
   const handleSubmit = async (content: string): Promise<boolean> => {
     try {
-      await createPost(content, post.id);
+      const { post: created, aiPending } = await createPost(content, post.id);
       onClose();
-      showToast('Quote post published', 'success');
+      if (aiPending.length > 0) {
+        showToast('Quote published — streaming AI reply…', 'info');
+        navigate(`/post/${created.id}`, { state: { aiPending } });
+      } else {
+        showToast('Quote post published', 'success');
+      }
       return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to publish quote', 'error');

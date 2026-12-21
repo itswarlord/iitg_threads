@@ -264,6 +264,32 @@ function setupMockApi() {
       return jsonRes(MOCK_TELEMETRY);
     }
 
+    if (path === '/api/grok/test-route' && method === 'POST') {
+      const content = String(body.content ?? '');
+      const isCoding = /TypeError|```/.test(content);
+      return jsonRes({
+        decision: isCoding
+          ? {
+              category: 'coding',
+              primaryProvider: 'gemini',
+              groqTier: null,
+              fallbackChain: ['gemini', 'openrouter', 'groq'],
+              stickinessApplied: false,
+              routingReason: 'coding cues (+6) -> gemini',
+              scores: { coding: 6, reasoning: 0, quick_qa: 0, creative: 0, general: 0 },
+            }
+          : {
+              category: 'quick_qa',
+              primaryProvider: 'groq',
+              groqTier: 'fast',
+              fallbackChain: ['groq', 'gemini', 'openrouter'],
+              stickinessApplied: false,
+              routingReason: 'quick Q&A (+6) -> groq (fast)',
+              scores: { coding: 0, reasoning: 0, quick_qa: 6, creative: 0, general: 0 },
+            },
+      });
+    }
+
     return jsonRes({ error: { code: 'NOT_FOUND', message: `Unhandled ${method} ${path}` } }, 404);
   });
 }
@@ -509,27 +535,39 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     expect(await within(grokMain).findByText(/deterministic multi-llm auto-router/i)).toBeTruthy();
   });
 
-  it('renders Grok Command Center health, aggregates, recent decisions, and Test Router', async () => {
-    setupMockApi();
+  it('renders Grok Command Center health, aggregates, recent decisions, refresh, and live Test Router', async () => {
+    const fetchSpy = setupMockApi();
     signInDemoAt('/grok');
 
     expect(await screen.findByText('HALF_OPEN')).toBeTruthy();
     expect(screen.getByText(/12s cooldown/i)).toBeTruthy();
     expect(screen.getByText('14,820')).toBeTruthy();
 
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /refresh telemetry/i }));
+    });
+    const telemetryCalls = fetchSpy.mock.calls.filter(([url]) =>
+      (typeof url === 'string' ? url : url.toString()).includes('/api/grok/telemetry'),
+    );
+    expect(telemetryCalls.length).toBeGreaterThanOrEqual(2);
+
     const promptInput = screen.getByPlaceholderText(/enter a prompt to preview/i);
     fireEvent.change(promptInput, {
       target: { value: 'Fix TypeError in async function ```const x = 1```' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /test route/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /test route/i }));
+    });
 
-    expect(screen.getByText(/primary:\s*gemini/i)).toBeTruthy();
+    expect(await screen.findByText(/primary:\s*gemini/i)).toBeTruthy();
     expect(screen.getByText(/category:\s*coding/i)).toBeTruthy();
 
     fireEvent.change(promptInput, {
       target: { value: 'What is the capital of Japan?' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /test route/i }));
-    expect(screen.getByText(/primary:\s*groq/i)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /test route/i }));
+    });
+    expect(await screen.findByText(/primary:\s*groq/i)).toBeTruthy();
   });
 });
