@@ -37,8 +37,17 @@ export default function Explore() {
     setQueryInput(paramQ);
   }, [searchParams]);
 
+  const trimmedInput = queryInput.trim();
   const paramQ = (searchParams.get('q') ?? '').trim();
-  const activeQuery = (queryInput.trim() === paramQ ? paramQ : debouncedQuery).trim();
+  const activeQuery = !trimmedInput
+    ? ''
+    : (trimmedInput === paramQ ? paramQ : debouncedQuery).trim();
+  const isDebouncing = Boolean(trimmedInput) && trimmedInput !== activeQuery;
+
+  const resetResults = () => {
+    setMatchedUsers([]);
+    setMatchedPostIds([]);
+  };
 
   useEffect(() => {
     if (!activeQuery) {
@@ -49,6 +58,8 @@ export default function Explore() {
     }
 
     let cancelled = false;
+    setMatchedUsers([]);
+    setMatchedPostIds([]);
     setSearching(true);
     (async () => {
       try {
@@ -80,6 +91,9 @@ export default function Explore() {
     .filter((post): post is PostDTO => Boolean(post && !post.deleted && post.aiStatus !== 'failed'));
 
   const applyQuery = (next: string) => {
+    if (next.trim() !== trimmedInput) {
+      resetResults();
+    }
     setQueryInput(next);
     if (next.trim()) {
       setSearchParams({ q: next.trim() }, { replace: true });
@@ -140,6 +154,9 @@ export default function Explore() {
             value={queryInput}
             onChange={(e) => {
               const val = e.target.value;
+              if (val.trim() !== trimmedInput) {
+                resetResults();
+              }
               setQueryInput(val);
               if (!val.trim()) setSearchParams({}, { replace: true });
             }}
@@ -221,7 +238,7 @@ export default function Explore() {
             </div>
           </section>
         </div>
-      ) : searching && matchedUsers.length === 0 && matchedPosts.length === 0 ? (
+      ) : (searching || isDebouncing) && matchedUsers.length === 0 && matchedPosts.length === 0 ? (
         <div className="p-6 text-center text-[14px] text-[#536471]">Searching…</div>
       ) : matchedUsers.length === 0 && matchedPosts.length === 0 ? (
         <EmptyState

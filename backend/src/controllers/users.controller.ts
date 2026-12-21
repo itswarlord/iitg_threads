@@ -10,6 +10,7 @@ import {
   invalidateProfile,
   setCachedProfile,
 } from '../services/cache.service';
+import { POST_POPULATE_PATHS } from '../services/feed.service';
 import { createNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
 import { serializePost, serializeUser } from '../utils/serialize';
@@ -40,6 +41,9 @@ async function countPostsByAuthorIds(authorIds: mongoose.Types.ObjectId[]): Prom
 export async function onboarding(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const viewerId = req.user!.id;
+    if (req.user!.onboarded) {
+      throw new AppError(409, 'ALREADY_ONBOARDED', 'Onboarding already completed');
+    }
     const { name, handle, bio, followUserIds } = req.body as OnboardingInput;
 
     if (RESERVED_HANDLES.has(handle)) {
@@ -190,12 +194,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
         PostModel.find(buildPostQuery(cachedProfile.id))
           .sort({ createdAt: -1 })
           .limit(50)
-          .populate('author', '_id handle name isAI aiTag')
-          .populate('aiMeta')
-          .populate({
-            path: 'repostOf',
-            populate: { path: 'author', select: '_id handle name isAI aiTag' },
-          })
+          .populate(POST_POPULATE_PATHS)
           .lean(),
         viewerId && viewerId !== cachedProfile.id
           ? UserModel.exists({ _id: cachedProfile.id, followers: viewerId })
@@ -223,12 +222,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       PostModel.find(buildPostQuery(targetUser._id))
         .sort({ createdAt: -1 })
         .limit(50)
-        .populate('author', '_id handle name isAI aiTag')
-        .populate('aiMeta')
-        .populate({
-          path: 'repostOf',
-          populate: { path: 'author', select: '_id handle name isAI aiTag' },
-        })
+        .populate(POST_POPULATE_PATHS)
         .lean(),
       countPostsByAuthorIds([targetUser._id]),
     ]);

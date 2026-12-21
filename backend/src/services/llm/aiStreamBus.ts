@@ -14,6 +14,7 @@ export interface StreamSnapshot {
 }
 
 interface InternalStreamEntry extends StreamSnapshot {
+  targetPostId?: string;
   evictTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -31,16 +32,26 @@ class AIStreamBus {
     this.emitter.setMaxListeners(0);
   }
 
-  initStream(pendingId: string, triggerAuthorId: string): void {
+  initStream(pendingId: string, triggerAuthorId: string, targetPostId?: string): void {
     const prev = this.streams.get(pendingId);
     if (prev?.evictTimer) {
       clearTimeout(prev.evictTimer);
     }
     this.streams.set(pendingId, {
       triggerAuthorId,
+      ...(targetPostId ? { targetPostId } : {}),
       buffer: '',
       done: false,
     });
+  }
+
+  hasActiveStreamForTarget(postId: string): boolean {
+    for (const entry of this.streams.values()) {
+      if (!entry.done && entry.targetPostId === postId) {
+        return true;
+      }
+    }
+    return false;
   }
 
   emitMeta(pendingId: string, data: SSEMetaData): void {

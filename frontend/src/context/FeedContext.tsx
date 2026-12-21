@@ -42,7 +42,7 @@ interface FeedContextValue {
   ingestPosts: (items: PostDTO[]) => void;
   loadFeed: (tab: 'foryou' | 'following') => Promise<PostDTO[]>;
   loadMoreFeed: () => Promise<void>;
-  pollNewPostsCount: (tab: 'foryou' | 'following', sinceIso: string) => Promise<number>;
+  pollNewPostsCount: (tab: 'foryou' | 'following', sinceIso?: string) => Promise<number>;
   loadBookmarks: () => Promise<void>;
   refreshTrends: () => Promise<void>;
   loadNotifications: () => Promise<void>;
@@ -96,6 +96,13 @@ const EMPTY_TELEMETRY: GrokTelemetryDTO = {
 
 const FeedContext = createContext<FeedContextValue | null>(null);
 
+function latestCreatedAt(items: Array<{ createdAt: string }>): string {
+  if (items.length === 0) return new Date().toISOString();
+  return items.reduce((latest, item) =>
+    Date.parse(item.createdAt) > Date.parse(latest) ? item.createdAt : latest,
+  items[0].createdAt);
+}
+
 function makeTombstone(post: PostDTO): PostDTO {
   return {
     ...post,
@@ -145,6 +152,8 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   const [telemetry, setTelemetry] = useState<GrokTelemetryDTO>(EMPTY_TELEMETRY);
 
   const feedReqSeq = useRef(0);
+  const feedTabRef = useRef<'foryou' | 'following'>('foryou');
+  const feedSinceRef = useRef<string>(new Date().toISOString());
 
   const ingestPosts = useCallback((items: PostDTO[]) => {
     if (items.length === 0) return;
@@ -201,6 +210,9 @@ export function FeedProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user) {
+      feedTabRef.current = 'foryou';
+      feedSinceRef.current = new Date().toISOString();
+      setFeedTab('foryou');
       setFeedIds([]);
       setFeedNextCursor(null);
       setBookmarkIds([]);
@@ -217,6 +229,12 @@ export function FeedProvider({ children }: { children: ReactNode }) {
     async (tab: 'foryou' | 'following'): Promise<PostDTO[]> => {
       if (!user) return [];
       const seq = ++feedReqSeq.current;
+      // Clear stale posts when switching tabs so the skeleton renders instead.
+      if (tab !== feedTabRef.current) {
+        setFeedIds([]);
+        setFeedNextCursor(null);
+      }
+      feedTabRef.current = tab;
       setFeedTab(tab);
       setFeedLoading(true);
       try {
@@ -227,6 +245,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
         ingestPosts(res.posts);
         setFeedIds(res.posts.map((p) => p.id));
         setFeedNextCursor(res.nextCursor);
+        feedSinceRef.current = latestCreatedAt(res.posts);
         return res.posts;
       } finally {
         if (seq === feedReqSeq.current) {
@@ -261,10 +280,11 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   }, [user, feedTab, feedNextCursor, feedLoadingMore, ingestPosts]);
 
   const pollNewPostsCount = useCallback(
-    async (tab: 'foryou' | 'following', sinceIso: string): Promise<number> => {
-      if (!user || !sinceIso) return 0;
+    async (tab: 'foryou' | 'following', sinceIso?: string): Promise<number> => {
+      const effectiveSince = sinceIso ?? feedSinceRef.current;
+      if (!user || !effectiveSince) return 0;
       const res = await apiRequest<{ newCount?: number }>(
-        `/api/posts/feed?tab=${tab}&since=${encodeURIComponent(sinceIso)}`,
+        `/api/posts/feed?tab=${tab}&since=${encodeURIComponent(effectiveSince)}`,
       );
       return res.newCount ?? 0;
     },
@@ -295,6 +315,11 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       });
       ingestPosts([res.post]);
       setFeedIds((prev) => (prev.includes(res.post.id) ? prev : [res.post.id, ...prev]));
+      const createdMs = Date.parse(res.post.createdAt);
+      const sinceMs = Date.parse(feedSinceRef.current);
+      if (Number.isFinite(createdMs) && (!Number.isFinite(sinceMs) || createdMs > sinceMs)) {
+        feedSinceRef.current = res.post.createdAt;
+      }
       if (res.post.hashtags.length > 0) {
         void refreshTrends();
       }

@@ -7,6 +7,7 @@ import type {
   TrendDTO,
   UserDTO,
 } from '@shared';
+import { env } from '../config/env';
 import { getRedisClient, isRedisReady, markCacheBypass } from '../config/redis';
 import { logger } from '../utils/logger';
 import type { ForYouFeedCacheAdapter, ForYouSnapshot } from './feed.service';
@@ -22,7 +23,8 @@ export const CACHE_TTLS = {
   GROK_TELEMETRY_SEC: 15,
   CIRCUIT_OPEN_SEC: 60,
   CIRCUIT_RECOVER_SEC: 180,
-  CIRCUIT_PROBE_SEC: 15,
+  // Must exceed AI_TIMEOUT_MS (+ retry/fallback overhead) so a live probe cannot expire mid-flight
+  CIRCUIT_PROBE_SEC: Math.max(30, Math.ceil((env.AI_TIMEOUT_MS * 2 + 2000) / 1000)),
   CIRCUIT_FAIL_WINDOW_SEC: 30,
   CIRCUIT_FAIL_THRESHOLD: 2,
   CHECKPOINT_LOCK_SEC: 30,
@@ -43,10 +45,27 @@ export interface RedisLikeClient {
   ttl(key: string): Promise<number>;
   incr(key: string): Promise<number>;
   expire(key: string, seconds: number): Promise<boolean | number>;
-  zRemRangeByScore(key: string, min: number | string, max: number | string): Promise<number>;
-  zCard(key: string): Promise<number>;
-  zAdd(key: string, members: { score: number; value: string }): Promise<number>;
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
+
+const RATE_LIMIT_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local windowStart = tonumber(ARGV[2])
+local maxPerMin = tonumber(ARGV[3])
+local member = ARGV[4]
+local ttlMs = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', windowStart)
+local count = redis.call('ZCARD', key)
+if count >= maxPerMin then
+  redis.call('PEXPIRE', key, ttlMs)
+  return {0, count}
+end
+redis.call('ZADD', key, now, member)
+redis.call('PEXPIRE', key, ttlMs)
+return {1, count + 1}
+`;
 
 export interface CacheClientProvider {
   getClient: () => RedisLikeClient | null;
@@ -122,6 +141,41 @@ export function createCacheService(provider: CacheClientProvider) {
   const onBypass = provider.onBypass ?? markCacheBypass;
   const fallbackCheckpointLocks = new Set<string>();
   const fallbackExpiryLocks = new Map<string, number>();
+  const fallbackRateLimits = new Map<string, number[]>();
+
+  const checkInMemoryRateLimit = (
+    key: string,
+    maxPerMin: number,
+  ): { allowed: boolean; remaining: number } => {
+    const now = nowFn();
+    const windowStart = now - CACHE_TTLS.RATE_LIMIT_WINDOW_MS;
+
+    if (fallbackRateLimits.size > 256) {
+      for (const [k, timestamps] of fallbackRateLimits.entries()) {
+        const kept = timestamps.filter((t) => t > windowStart);
+        if (kept.length === 0) fallbackRateLimits.delete(k);
+        else if (kept.length !== timestamps.length) fallbackRateLimits.set(k, kept);
+      }
+    }
+
+    const entries = (fallbackRateLimits.get(key) ?? []).filter((t) => t > windowStart);
+    if (entries.length >= maxPerMin) {
+      if (entries.length > 0) fallbackRateLimits.set(key, entries);
+      else fallbackRateLimits.delete(key);
+      logger.warn(
+        '[RATE LIMIT]',
+        `Rate limit exceeded (in-memory) for ${key} (${entries.length}/${maxPerMin})`,
+      );
+      return { allowed: false, remaining: 0 };
+    }
+
+    entries.push(now);
+    fallbackRateLimits.set(key, entries);
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxPerMin - entries.length),
+    };
+  };
 
   const acquireInMemoryExpiry = (key: string, ttlSec: number): boolean => {
     const now = nowFn();
@@ -401,34 +455,51 @@ export function createCacheService(provider: CacheClientProvider) {
     ttlSec: number = CACHE_TTLS.RETRY_COOLDOWN_SEC,
   ): Promise<boolean> => acquireDedupeLock(`retry:cooldown:${postId}`, ttlSec);
 
-  // --- ZSET Sliding-Window Rate Limiter ---
+  // --- ZSET Sliding-Window Rate Limiter (atomic via Lua; in-memory fallback when Redis is down) ---
   const checkAndRecordRateLimit = async (
     key: string,
     maxPerMin: number,
-  ): Promise<{ allowed: boolean; remaining: number }> =>
-    withRedis(
-      async (client) => {
-        const now = nowFn();
-        const windowStart = now - CACHE_TTLS.RATE_LIMIT_WINDOW_MS;
-        await client.zRemRangeByScore(key, '-inf', windowStart);
-        const count = await client.zCard(key);
+  ): Promise<{ allowed: boolean; remaining: number }> => {
+    if (!provider.isReady() || !provider.getClient()) {
+      return checkInMemoryRateLimit(key, maxPerMin);
+    }
 
-        if (count >= maxPerMin) {
-          await client.expire(key, CACHE_TTLS.RATE_LIMIT_KEY_SEC);
-          logger.warn('[RATE LIMIT]', `Rate limit exceeded for ${key} (${count}/${maxPerMin})`);
-          return { allowed: false, remaining: 0 };
-        }
+    const client = provider.getClient()!;
+    try {
+      const now = nowFn();
+      const windowStart = now - CACHE_TTLS.RATE_LIMIT_WINDOW_MS;
+      const member = `${now}:${crypto.randomUUID().slice(0, 8)}`;
+      const raw = await client.eval(RATE_LIMIT_LUA, {
+        keys: [key],
+        arguments: [
+          String(now),
+          String(windowStart),
+          String(maxPerMin),
+          member,
+          String(CACHE_TTLS.RATE_LIMIT_KEY_SEC * 1000),
+        ],
+      });
+      if (!Array.isArray(raw) || raw.length < 2) {
+        throw new Error('Unexpected rate-limit eval response');
+      }
 
-        const member = `${now}:${crypto.randomUUID().slice(0, 8)}`;
-        await client.zAdd(key, { score: now, value: member });
-        await client.expire(key, CACHE_TTLS.RATE_LIMIT_KEY_SEC);
-        return {
-          allowed: true,
-          remaining: Math.max(0, maxPerMin - (count + 1)),
-        };
-      },
-      { allowed: true, remaining: maxPerMin },
-    );
+      const allowed = Number(raw[0]) === 1;
+      const count = Number(raw[1]);
+      if (!allowed) {
+        logger.warn('[RATE LIMIT]', `Rate limit exceeded for ${key} (${count}/${maxPerMin})`);
+        return { allowed: false, remaining: 0 };
+      }
+
+      return {
+        allowed: true,
+        remaining: Math.max(0, maxPerMin - count),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onBypass(`Rate limit fallback (${msg})`);
+      return checkInMemoryRateLimit(key, maxPerMin);
+    }
+  };
 
   // --- Quote-Aware AI Prompt Cache (anti-poisoning) ---
   const getCachedAIReply = async (key: string): Promise<CachedAIReplyValue | null> =>

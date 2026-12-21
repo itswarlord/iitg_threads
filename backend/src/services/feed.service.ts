@@ -7,6 +7,7 @@ import { NotificationModel } from '../models/Notification';
 import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
 import { type SerializablePost, serializePost } from '../utils/serialize';
+import { aiStreamBus } from './llm/aiStreamBus';
 
 export const POST_POPULATE_PATHS = [
   { path: 'author', select: '_id handle name isAI aiTag' },
@@ -389,6 +390,9 @@ async function purgeFailedChildren(parentId: unknown): Promise<void> {
 }
 
 async function hasBlockingReferences(postId: unknown): Promise<boolean> {
+  if (aiStreamBus.hasActiveStreamForTarget(String(postId))) {
+    return true;
+  }
   const [nonFailedChildren, activeQuotes] = await Promise.all([
     PostModel.countDocuments({
       parentPostId: postId,

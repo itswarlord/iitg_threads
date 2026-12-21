@@ -43,6 +43,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   userRef.current = user;
   const suggestionsRef = useRef<UserDTO[]>(suggestions);
   suggestionsRef.current = suggestions;
+  const inFlightFollowsRef = useRef<
+    Map<string, Promise<{ following: boolean; followersCount: number }>>
+  >(new Map());
 
   const refreshSuggestions = useCallback(async () => {
     if (!getStoredUserId()) {
@@ -151,28 +154,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleFollow = useCallback(
-    async (
+    (
       targetUserId: string,
       currentFollowing?: boolean,
     ): Promise<{ following: boolean; followersCount: number }> => {
-      const prevUser = userRef.current;
-      if (!prevUser) throw new Error('Please sign in first');
-      if (targetUserId === prevUser.id) throw new Error('You cannot follow yourself');
+      const currentUser = userRef.current;
+      if (!currentUser) return Promise.reject(new Error('Please sign in first'));
+      if (targetUserId === currentUser.id) {
+        return Promise.reject(new Error('You cannot follow yourself'));
+      }
 
-      const prevSuggestions = suggestionsRef.current;
-      const inSuggestions = prevSuggestions.find((candidate) => candidate.id === targetUserId);
+      const existing = inFlightFollowsRef.current.get(targetUserId);
+      if (existing) return existing;
+
+      const actorId = currentUser.id;
+      const inSuggestions = suggestionsRef.current.find((candidate) => candidate.id === targetUserId);
       const wasFollowing =
         currentFollowing !== undefined ? currentFollowing : Boolean(inSuggestions?.isFollowing);
       const nextFollowing = !wasFollowing;
       const optimisticDelta = nextFollowing ? 1 : -1;
 
-      setUser((prev) =>
-        prev
-          ? { ...prev, followingCount: Math.max(0, prev.followingCount + optimisticDelta) }
-          : prev,
+      setUser((curr) =>
+        curr && curr.id === actorId
+          ? { ...curr, followingCount: Math.max(0, curr.followingCount + optimisticDelta) }
+          : curr,
       );
-      setSuggestions((prev) =>
-        prev.map((candidate) =>
+      setSuggestions((curr) =>
+        curr.map((candidate) =>
           candidate.id === targetUserId
             ? {
                 ...candidate,
@@ -183,42 +191,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ),
       );
 
-      try {
-        const res = await apiRequest<{ following: boolean; followersCount: number }>(
-          `/api/users/${targetUserId}/follow`,
-          { method: 'POST' },
-        );
-        const actualDelta = (res.following ? 1 : 0) - (wasFollowing ? 1 : 0);
-        setUser((prev) =>
-          prev
-            ? {
-                ...prev,
-                followingCount: Math.max(0, prevUser.followingCount + actualDelta),
-              }
-            : prev,
-        );
-        setSuggestions((prev) =>
-          prev.map((candidate) =>
-            candidate.id === targetUserId
-              ? {
-                  ...candidate,
-                  isFollowing: res.following,
-                  followersCount: res.followersCount,
-                }
-              : candidate,
-          ),
-        );
-        return res;
-      } catch (err) {
-        setUser(prevUser);
-        setSuggestions(prevSuggestions);
-        throw err;
-      }
+      let request!: Promise<{ following: boolean; followersCount: number }>;
+      request = (async () => {
+        try {
+          const res = await apiRequest<{ following: boolean; followersCount: number }>(
+            `/api/users/${targetUserId}/follow`,
+            { method: 'POST' },
+          );
+          const correctionDelta = (res.following ? 1 : 0) - (nextFollowing ? 1 : 0);
+          if (correctionDelta !== 0) {
+            setUser((curr) =>
+              curr && curr.id === actorId
+                ? { ...curr, followingCount: Math.max(0, curr.followingCount + correctionDelta) }
+                : curr,
+            );
+          }
+          setSuggestions((curr) =>
+            curr.map((candidate) =>
+              candidate.id === targetUserId
+                ? {
+                    ...candidate,
+                    isFollowing: res.following,
+                    followersCount: res.followersCount,
+                  }
+                : candidate,
+            ),
+          );
+          return res;
+        } catch (err) {
+          setUser((curr) =>
+            curr && curr.id === actorId
+              ? { ...curr, followingCount: Math.max(0, curr.followingCount - optimisticDelta) }
+              : curr,
+          );
+          setSuggestions((curr) =>
+            curr.map((candidate) =>
+              candidate.id === targetUserId
+                ? {
+                    ...candidate,
+                    isFollowing: wasFollowing,
+                    followersCount: Math.max(0, candidate.followersCount - optimisticDelta),
+                  }
+                : candidate,
+            ),
+          );
+          throw err;
+        } finally {
+          if (inFlightFollowsRef.current.get(targetUserId) === request) {
+            inFlightFollowsRef.current.delete(targetUserId);
+          }
+        }
+      })();
+
+      inFlightFollowsRef.current.set(targetUserId, request);
+      return request;
     },
     [],
   );
 
   const logout = useCallback(() => {
+    inFlightFollowsRef.current.clear();
     setStoredUserId(null);
     setUser(null);
     setSuggestions([]);

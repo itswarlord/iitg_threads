@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { PostDTO, TrendDTO, UserSummaryDTO } from '@shared';
+import { useOptionalFeed } from '../../context/FeedContext';
 import { formatRelativeTime } from '../../utils/format';
 import { AvatarBadge } from '../common/AvatarBadge';
 
@@ -68,19 +69,24 @@ export function PostComposer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const contentRef = useRef(content);
+  contentRef.current = content;
+  const feed = useOptionalFeed();
+  const postsById = feed?.postsById;
 
   useEffect(() => {
     if (!externalInsert) return;
+    const prev = contentRef.current;
     const tag = externalInsert.token;
     const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`, 'i');
-    setContent((prev) => {
-      if (regex.test(prev)) return prev;
+    if (!regex.test(prev)) {
       const prefix = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
       const next = `${prev}${prefix}${tag} `;
+      contentRef.current = next;
+      setContent(next);
       setCaret(next.length);
-      return next;
-    });
+    }
     textareaRef.current?.focus();
   }, [externalInsert]);
 
@@ -102,6 +108,17 @@ export function PostComposer({
       const mergedMap = new Map<string, UserSummaryDTO>();
       for (const candidate of DEFAULT_AI_CANDIDATES) {
         mergedMap.set(candidate.handle.toLowerCase(), candidate);
+      }
+      if (postsById) {
+        const viewerHandle = authorHandle.toLowerCase();
+        for (const post of Object.values(postsById)) {
+          for (const author of [post.author, post.repostOf?.author]) {
+            if (!author) continue;
+            const key = author.handle.toLowerCase();
+            if (key === viewerHandle || mergedMap.has(key)) continue;
+            mergedMap.set(key, author);
+          }
+        }
       }
       for (const candidate of mentionCandidates) {
         mergedMap.set(candidate.handle.toLowerCase(), candidate);
@@ -143,7 +160,7 @@ export function PostComposer({
         isAI: false,
         handle: trend.tag,
       }));
-  }, [trigger, mentionCandidates, trendCandidates]);
+  }, [trigger, mentionCandidates, trendCandidates, postsById, authorHandle]);
 
   const applySuggestion = (insertText: string) => {
     if (!trigger) return;
