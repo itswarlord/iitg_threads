@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "start:all": "node scripts/start.mjs",
+    "start:docker": "node scripts/docker-start.mjs",
     "dev": "concurrently -n backend,frontend -c blue,green \"npm --workspace backend run dev\" \"npm --workspace frontend run dev\"",
     "seed": "npm --workspace backend run seed",
     "build": "npm --workspace shared run build && npm --workspace backend run build && npm --workspace frontend run build",
