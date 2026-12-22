@@ -356,7 +356,7 @@ function renderForBudget(
   }
 
   // 4. Tier 2 summary
-  const checkpoint = raw.checkpoint
+  let checkpoint = raw.checkpoint
     ? {
         ...raw.checkpoint,
         summary: truncateText(raw.checkpoint.summary, Math.max(80, budget.tier2 - 48)),
@@ -424,17 +424,8 @@ function renderForBudget(
   }
 
   const branchTurns = tier1Selected.slice(0, splitIdx);
-  const recentBranchLines = branchTurns.map(
-    (t) => `[@${t.authorHandle}]: ${escapeContextDelimiters(t.content)}`,
-  );
-
-  let preamble = buildPreamble({
-    checkpoint,
-    rootPost,
-    quotedPost,
-    siblings,
-    recentBranchLines,
-  });
+  const formatBranchLine = (t: RawContextTurn) =>
+    `[@${t.authorHandle}]: ${escapeContextDelimiters(t.content)}`;
 
   // Final total-budget guard (accounts for XML wrapper tags)
   const buildMessages = (preambleText: string): LLMMessage[] => {
@@ -450,27 +441,104 @@ function renderForBudget(
     return msgs;
   };
 
-  let messages = buildMessages(preamble);
-  let contextChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  let preamble = '';
+  let messages: LLMMessage[] = [];
+  let contextChars = 0;
 
-  // Drop oldest branch turns / siblings / trim preamble if wrapper overhead exceeded total budget
-  while (contextChars > budget.total && recentBranchLines.length > 1) {
-    recentBranchLines.shift();
-    preamble = buildPreamble({ checkpoint, rootPost, quotedPost, siblings, recentBranchLines });
+  const recompute = () => {
+    preamble = buildPreamble({
+      checkpoint,
+      rootPost,
+      quotedPost,
+      siblings,
+      recentBranchLines: branchTurns.map(formatBranchLine),
+    });
     messages = buildMessages(preamble);
     contextChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  };
+
+  recompute();
+
+  // Drop oldest branch turns / siblings / native pairs if wrapper overhead exceeded total budget
+  while (contextChars > budget.total && branchTurns.length > 1) {
+    branchTurns.shift();
+    recompute();
   }
   while (contextChars > budget.total && siblings.length > 0) {
     siblings.pop();
-    preamble = buildPreamble({ checkpoint, rootPost, quotedPost, siblings, recentBranchLines });
-    messages = buildMessages(preamble);
-    contextChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+    recompute();
   }
-  if (contextChars > budget.total && preamble.length > 0) {
-    const overflow = contextChars - budget.total;
-    preamble = truncateText(preamble, Math.max(0, preamble.length - overflow));
-    messages = buildMessages(preamble);
-    contextChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  while (contextChars > budget.total && nativePairs.length > 0) {
+    nativePairs.shift();
+    recompute();
+  }
+
+  // Shrink inner text (never slice closing XML wrapper tags); drop the section only if tags alone overflow
+  const shrinkOrDrop = (
+    getText: () => string,
+    setText: (next: string) => void,
+    drop: () => void,
+  ) => {
+    for (let attempt = 0; attempt < 2 && contextChars > budget.total; attempt++) {
+      const current = getText();
+      const target = current.length - (contextChars - budget.total);
+      if (target <= 0) break;
+      setText(truncateText(current, target));
+      recompute();
+    }
+    if (contextChars > budget.total) {
+      drop();
+      recompute();
+    }
+  };
+
+  if (contextChars > budget.total && branchTurns.length > 0) {
+    const bt = branchTurns[0];
+    shrinkOrDrop(
+      () => bt.content,
+      (next) => {
+        bt.content = next;
+      },
+      () => {
+        branchTurns.shift();
+      },
+    );
+  }
+  if (contextChars > budget.total && quotedPost) {
+    const qp = quotedPost;
+    shrinkOrDrop(
+      () => qp.content,
+      (next) => {
+        qp.content = next;
+      },
+      () => {
+        quotedPost = null;
+      },
+    );
+  }
+  if (contextChars > budget.total && rootPost) {
+    const rp = rootPost;
+    shrinkOrDrop(
+      () => rp.content,
+      (next) => {
+        rp.content = next;
+      },
+      () => {
+        rootPost = null;
+      },
+    );
+  }
+  if (contextChars > budget.total && checkpoint) {
+    const cp = checkpoint;
+    shrinkOrDrop(
+      () => cp.summary,
+      (next) => {
+        cp.summary = next;
+      },
+      () => {
+        checkpoint = null;
+      },
+    );
   }
 
   return {
@@ -478,7 +546,7 @@ function renderForBudget(
     agentTag,
     systemPrompt: SYSTEM_PROMPT,
     messages,
-    contextTurns: tier1Selected.length,
+    contextTurns: branchTurns.length + nativePairs.length * 2,
     siblingCount: siblings.length,
     checkpointMode: checkpoint ? checkpoint.mode : 'none',
     contextChars,

@@ -1,5 +1,5 @@
 import { useState, type RefObject } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
@@ -49,58 +49,62 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
       <div className="flex flex-col gap-4 pb-8">
         {!isExplore && (
           <>
-            <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
-              <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
-                Today’s News
-              </h2>
-              <div>
-                {news.slice(0, 3).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigate(`/post/${item.postId}`)}
-                    className="block w-full px-4 py-2.5 text-left transition-colors hover:bg-[#EFF3F4]"
-                  >
-                    <div className="text-[12px] text-[#536471]">
-                      {item.category} · @{item.authorHandle}
-                    </div>
-                    <div className="mt-0.5 text-[14px] font-bold leading-snug text-[#0F1419]">
-                      {item.title}
-                    </div>
-                    <div className="mt-1 text-[12px] text-[#536471]">
-                      {item.engagementCount} engagements
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
+            {news.length > 0 && (
+              <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
+                <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
+                  Today’s News
+                </h2>
+                <div>
+                  {news.slice(0, 3).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigate(`/post/${item.postId}`)}
+                      className="block w-full px-4 py-2.5 text-left transition-colors hover:bg-[#EFF3F4]"
+                    >
+                      <div className="text-[12px] text-[#536471]">
+                        {item.category} · @{item.authorHandle}
+                      </div>
+                      <div className="mt-0.5 text-[14px] font-bold leading-snug text-[#0F1419]">
+                        {item.title}
+                      </div>
+                      <div className="mt-1 text-[12px] text-[#536471]">
+                        {item.engagementCount} engagements
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
 
-            <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
-              <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
-                What’s happening
-              </h2>
-              <div>
-                {trends.slice(0, 5).map((trend) => (
-                  <button
-                    key={trend.tag}
-                    type="button"
-                    onClick={() => navigate(`/explore?q=${encodeURIComponent(`#${trend.tag}`)}`)}
-                    className="block w-full px-4 py-2.5 text-left transition-colors hover:bg-[#EFF3F4]"
-                  >
-                    <div className="text-[12px] text-[#536471]">{trend.category}</div>
-                    <div className="text-[15px] font-bold text-[#0F1419]">#{trend.tag}</div>
-                    <div className="text-[12px] text-[#536471]">{trend.count} posts</div>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/explore')}
-                className="w-full px-4 py-3 text-left text-[14px] font-medium text-[#1D9BF0] transition-colors hover:bg-[#EFF3F4]"
-              >
-                Show more
-              </button>
-            </section>
+            {trends.length > 0 && (
+              <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
+                <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
+                  What’s happening
+                </h2>
+                <div>
+                  {trends.slice(0, 5).map((trend) => (
+                    <button
+                      key={trend.tag}
+                      type="button"
+                      onClick={() => navigate(`/explore?q=${encodeURIComponent(`#${trend.tag}`)}`)}
+                      className="block w-full px-4 py-2.5 text-left transition-colors hover:bg-[#EFF3F4]"
+                    >
+                      <div className="text-[12px] text-[#536471]">{trend.category}</div>
+                      <div className="text-[15px] font-bold text-[#0F1419]">#{trend.tag}</div>
+                      <div className="text-[12px] text-[#536471]">{trend.count} posts</div>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/explore')}
+                  className="w-full px-4 py-3 text-left text-[14px] font-medium text-[#1D9BF0] transition-colors hover:bg-[#EFF3F4]"
+                >
+                  Show more
+                </button>
+              </section>
+            )}
           </>
         )}
 
@@ -113,10 +117,12 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
               {suggestions.slice(0, 3).map((candidate) => (
                 <div
                   key={candidate.id}
-                  onClick={() => navigate(`/profile/${candidate.handle}`)}
-                  className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#EFF3F4]"
+                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#EFF3F4]"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <Link
+                    to={`/profile/${candidate.handle}`}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
                     <AvatarBadge
                       name={candidate.name}
                       handle={candidate.handle}
@@ -131,7 +137,7 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
                         @{candidate.handle}
                       </div>
                     </div>
-                  </div>
+                  </Link>
                   <FollowButton
                     following={Boolean(candidate.isFollowing)}
                     onToggle={async () => {

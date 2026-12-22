@@ -759,7 +759,7 @@ export async function runSeed(): Promise<void> {
     const groqId = userMap.get('groq');
     const deepRootId = postMap.get('seed-deep-00');
     const grokReplyId = postMap.get('seed-reply-04-grok');
-    const root04Id = postMap.get('seed-root-04');
+    const groqReplyId = postMap.get('seed-reply-04-groq');
 
     const notificationDefs = [
       iitgId && sysId
@@ -768,8 +768,8 @@ export async function runSeed(): Promise<void> {
       iitgId && grokId && grokReplyId
         ? { recipient: iitgId, actor: grokId, type: 'ai_reply' as const, post: grokReplyId }
         : null,
-      iitgId && groqId && root04Id
-        ? { recipient: iitgId, actor: groqId, type: 'ai_reply' as const, post: root04Id }
+      iitgId && groqId && groqReplyId
+        ? { recipient: iitgId, actor: groqId, type: 'ai_reply' as const, post: groqReplyId }
         : null,
       iitgId && sysId && deepRootId
         ? { recipient: iitgId, actor: sysId, type: 'like' as const, post: deepRootId }

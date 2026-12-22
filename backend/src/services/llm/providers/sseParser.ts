@@ -76,6 +76,53 @@ export function estimatePromptTokens(req: LLMRequest): number {
   return estimateTokens('x'.repeat(chars));
 }
 
+export function parseSSEJson<T>(provider: ProviderId, payload: string): T {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    throw new ProviderError({
+      provider,
+      kind: 'server',
+      message: `${provider} returned malformed SSE payload`,
+      retryable: true,
+      countsTowardCircuit: true,
+    });
+  }
+
+  if (parsed && typeof parsed === 'object' && 'error' in parsed) {
+    const errVal = (parsed as { error?: unknown }).error;
+    if (errVal) {
+      let status = 502;
+      let detail = 'Upstream stream error';
+      if (typeof errVal === 'string') {
+        detail = errVal;
+      } else if (typeof errVal === 'object') {
+        const obj = errVal as { message?: unknown; code?: unknown; status?: unknown };
+        if (typeof obj.message === 'string' && obj.message.trim()) {
+          detail = obj.message.trim();
+        }
+        const numericCode =
+          typeof obj.code === 'number'
+            ? obj.code
+            : typeof obj.status === 'number'
+              ? obj.status
+              : typeof obj.code === 'string' && /^\d+$/.test(obj.code)
+                ? Number(obj.code)
+                : undefined;
+        if (numericCode && numericCode >= 400 && numericCode < 600) {
+          status = numericCode;
+        } else if (typeof obj.status === 'string' && obj.status.toUpperCase() === 'RESOURCE_EXHAUSTED') {
+          status = 429;
+        }
+      }
+      throw classifyHttpError(provider, status, detail);
+    }
+  }
+
+  return parsed as T;
+}
+
 export async function readErrorDetail(res: Response): Promise<string> {
   try {
     const text = await res.text();
@@ -93,7 +140,7 @@ export async function executeProviderWithFallback(params: {
   provider: ProviderId;
   timeoutMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
-  onDelta: (chunk: string) => void;
+  onDelta: (chunk: string) => boolean | void;
   streamCall: (signal: AbortSignal, emitChunk: (chunk: string) => void) => Promise<LLMResult>;
   nonStreamCall: (signal: AbortSignal) => Promise<LLMResult>;
 }): Promise<LLMResult> {
@@ -119,8 +166,9 @@ export async function executeProviderWithFallback(params: {
         return await runWithAbort((signal) =>
           params.streamCall(signal, (chunk) => {
             if (!chunk) return;
-            emittedAnyChunk = true;
-            params.onDelta(chunk);
+            if (params.onDelta(chunk) !== false) {
+              emittedAnyChunk = true;
+            }
           }),
         );
       } catch (err) {
@@ -137,9 +185,8 @@ export async function executeProviderWithFallback(params: {
         }
 
         const fallbackResult = await runWithAbort((signal) => params.nonStreamCall(signal));
-        if (fallbackResult.content) {
+        if (fallbackResult.content && params.onDelta(fallbackResult.content) !== false) {
           emittedAnyChunk = true;
-          params.onDelta(fallbackResult.content);
         }
         return fallbackResult;
       }
@@ -184,7 +231,7 @@ export async function runOpenAICompatStream(params: {
   model: string;
   extraHeaders?: Record<string, string>;
   req: LLMRequest;
-  onDelta: (chunk: string) => void;
+  onDelta: (chunk: string) => boolean | void;
   fetchFn?: FetchFn;
   sleepFn?: (ms: number) => Promise<void>;
 }): Promise<LLMResult> {
@@ -237,7 +284,7 @@ export async function runOpenAICompatStream(params: {
       let completionTokens = 0;
 
       await parseSSEStream(res.body, (payload) => {
-        const parsed = JSON.parse(payload) as OpenAICompatChunk;
+        const parsed = parseSSEJson<OpenAICompatChunk>(params.provider, payload);
         const delta = parsed.choices?.[0]?.delta?.content;
         if (delta) {
           fullText += delta;

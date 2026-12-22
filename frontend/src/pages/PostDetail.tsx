@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bookmark,
@@ -27,7 +27,7 @@ import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { usePostActions } from '../hooks/usePostActions';
 import { useSSE } from '../hooks/useSSE';
-import { formatCount, formatFullTimestamp } from '../utils/format';
+import { formatCount, formatFullTimestamp, formatRelativeTime } from '../utils/format';
 
 const QUICK_AI_TAGS: AITag[] = ['grok', 'gemini', 'groq', 'openrouter'];
 
@@ -100,11 +100,15 @@ export default function PostDetail() {
 
     setPendingReplies((prev) => {
       const kept = prev.filter((item) => item.targetPostId === id);
-      if (incoming.length === 0) return kept;
+      if (incoming.length === 0) return kept.length === prev.length ? prev : kept;
       const seen = new Set(kept.map((item) => item.pendingId));
       return [...kept, ...incoming.filter((item) => !seen.has(item.pendingId))];
     });
-  }, [id, location.key, location.state]);
+
+    if (state && 'aiPending' in state) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [id, location.key, location.pathname, location.state, navigate]);
 
   useEffect(() => {
     if (!id) {
@@ -447,14 +451,18 @@ export default function PostDetail() {
               {post.repostOf && (
                 <div
                   onClick={() =>
-                    !post.repostOf?.deleted &&
                     post.repostOf &&
+                    !post.repostOf.deleted &&
                     actions.handleNavigatePost(post.repostOf.id)
                   }
-                  className="mt-3 cursor-pointer rounded-2xl border border-[#EFF3F4] p-3 hover:bg-[#F7F9F9]"
+                  className={`mt-3 rounded-2xl border border-[#EFF3F4] p-3 ${
+                    post.repostOf.deleted
+                      ? 'bg-[#F7F9F9] text-[14px] italic text-[#536471]'
+                      : 'cursor-pointer bg-white transition-colors hover:bg-[#F7F9F9]'
+                  }`}
                 >
                   {post.repostOf.deleted ? (
-                    <span className="text-[14px] italic text-[#536471]">This post was deleted</span>
+                    <span>This post was deleted</span>
                   ) : (
                     <>
                       <div className="flex items-center gap-1.5 text-[14px]">
@@ -464,11 +472,28 @@ export default function PostDetail() {
                           isAI={post.repostOf.author?.isAI}
                           size="xs"
                         />
-                        <span className="font-bold text-[#0F1419]">{post.repostOf.author?.name}</span>
-                        <span className="text-[#536471]">@{post.repostOf.author?.handle}</span>
+                        <span className="truncate font-bold text-[#0F1419]">
+                          {post.repostOf.author?.name ?? 'User'}
+                        </span>
+                        {post.repostOf.author?.isAI && (
+                          <span className="shrink-0 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+                            AI
+                          </span>
+                        )}
+                        <span className="truncate text-[#536471]">
+                          @{post.repostOf.author?.handle ?? 'user'}
+                        </span>
+                        <span className="text-[#536471]">·</span>
+                        <span className="shrink-0 text-[#536471]">
+                          {formatRelativeTime(post.repostOf.createdAt)}
+                        </span>
                       </div>
                       <div className="mt-1 text-[14px]">
-                        <RichText content={post.repostOf.content} />
+                        <RichText
+                          content={post.repostOf.content}
+                          onHashtagClick={actions.handleHashtagClick}
+                          onMentionClick={actions.handleMentionClick}
+                        />
                       </div>
                     </>
                   )}
@@ -610,7 +635,40 @@ export default function PostDetail() {
             </section>
           )}
 
+          {!post.deleted && !user && (
+            <div className="flex items-center justify-between gap-3 border-b border-[#EFF3F4] bg-[#F7F9F9]/60 px-4 py-3.5">
+              <span className="text-[14px] text-[#536471]">Join the conversation</span>
+              <Link
+                to="/auth"
+                className="shrink-0 rounded-full bg-[#1D9BF0] px-4 py-1.5 text-[14px] font-bold text-white transition-colors hover:bg-[#1A8CD8]"
+              >
+                Sign in to reply
+              </Link>
+            </div>
+          )}
+
           <div>
+            {!replies.some(
+              (reply) =>
+                pendingReplies.some((item) => item.retryOfPostId === reply.id) ||
+                reply.aiStatus !== 'failed' ||
+                (Boolean(user) &&
+                  (!reply.aiFailure?.triggerAuthorId ||
+                    reply.aiFailure.triggerAuthorId === user?.id)),
+            ) &&
+              !pendingReplies.some(
+                (item) => item.targetPostId === post.id && !item.retryOfPostId,
+              ) && (
+                <EmptyState
+                  icon={<MessageCircle className="h-5 w-5 text-[#536471]" />}
+                  title="No replies yet"
+                  description={
+                    user
+                      ? 'Be the first to reply or mention @grok to start an AI thread.'
+                      : 'Sign in to join the discussion.'
+                  }
+                />
+              )}
             {replies.map((reply) => {
               const nestedReplies = (nestedReplyIdsByParent[reply.id] ?? [])
                 .map((nid) => postsById[nid])

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
@@ -16,6 +16,7 @@ export default function Home() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<'foryou' | 'following'>('foryou');
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const postRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const { user, suggestions } = useAuth();
   const {
     feedPosts,
@@ -48,6 +49,13 @@ export default function Home() {
       cancelled = true;
     };
   }, [user?.id, tab, loadFeed, showToast]);
+
+  const focusedPostId = focusedIndex !== null ? feedPosts[focusedIndex]?.id : undefined;
+
+  useEffect(() => {
+    if (!focusedPostId) return;
+    postRefs.current.get(focusedPostId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [focusedPostId]);
 
   const pollFetcher = useCallback(async () => {
     return pollNewPostsCount(tab);
@@ -187,19 +195,26 @@ export default function Home() {
       ) : (
         <div>
           {feedPosts.map((post, index) => (
-            <PostCard
+            <div
               key={post.id}
-              post={post}
-              focused={focusedIndex === index}
-              onLike={actions.handleLike}
-              onRepost={actions.handleRepost}
-              onQuote={actions.handleQuote}
-              onBookmark={actions.handleBookmark}
-              onDelete={actions.canDelete(post) ? actions.handleDelete : undefined}
-              onNavigate={actions.handleNavigatePost}
-              onHashtagClick={actions.handleHashtagClick}
-              onMentionClick={actions.handleMentionClick}
-            />
+              ref={(el) => {
+                if (el) postRefs.current.set(post.id, el);
+                else postRefs.current.delete(post.id);
+              }}
+            >
+              <PostCard
+                post={post}
+                focused={focusedIndex === index}
+                onLike={actions.handleLike}
+                onRepost={actions.handleRepost}
+                onQuote={actions.handleQuote}
+                onBookmark={actions.handleBookmark}
+                onDelete={actions.canDelete(post) ? actions.handleDelete : undefined}
+                onNavigate={actions.handleNavigatePost}
+                onHashtagClick={actions.handleHashtagClick}
+                onMentionClick={actions.handleMentionClick}
+              />
+            </div>
           ))}
 
           {feedNextCursor && (

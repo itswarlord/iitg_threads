@@ -128,5 +128,5 @@ export interface ProviderAdapter {
   readonly provider: ProviderId;
   isConfigured(): boolean;
   resolveModel(req?: Pick<LLMRequest, 'model' | 'groqTier'>): string;
-  generateStream(req: LLMRequest, onDelta: (chunk: string) => void): Promise<LLMResult>;
+  generateStream(req: LLMRequest, onDelta: (chunk: string) => boolean | void): Promise<LLMResult>;
 }

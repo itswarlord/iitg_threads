@@ -260,6 +260,91 @@ describe('2-tier context builder & shrinkContextForProvider', () => {
     );
     expect(ctx.messages[ctx.messages.length - 1].role).toBe('user');
   });
+
+  it('keeps XML wrapper tags closed on overflow and drops oldest native pairs if needed', async () => {
+    const root = makeNode({ _id: 'r_ov', content: 'R'.repeat(600) });
+    const quote = makeNode({ _id: 'q_ov', content: 'Q'.repeat(600) });
+    const h1 = makeNode({ _id: 'h1_ov', parentPostId: 'r_ov', rootPostId: 'r_ov', content: 'U1 '.repeat(180) });
+    const a1 = makeNode({
+      _id: 'a1_ov',
+      parentPostId: 'h1_ov',
+      rootPostId: 'r_ov',
+      author: { handle: 'groq', name: 'Groq', isAI: true, aiTag: 'groq' },
+      aiMeta: { providerUsed: 'groq', category: 'quick_qa' },
+      content: 'A1 '.repeat(350),
+    });
+    const h2 = makeNode({ _id: 'h2_ov', parentPostId: 'a1_ov', rootPostId: 'r_ov', content: 'U2 '.repeat(180) });
+    const a2 = makeNode({
+      _id: 'a2_ov',
+      parentPostId: 'h2_ov',
+      rootPostId: 'r_ov',
+      author: { handle: 'groq', name: 'Groq', isAI: true, aiTag: 'groq' },
+      aiMeta: { providerUsed: 'groq', category: 'quick_qa' },
+      content: 'A2 '.repeat(350),
+    });
+    const branch = makeNode({
+      _id: 'b_ov',
+      parentPostId: 'a2_ov',
+      rootPostId: 'r_ov',
+      author: { handle: 'alice', name: 'Alice', isAI: false },
+      content: 'B'.repeat(500),
+    });
+    const trigger = makeNode({
+      _id: 'trig_ov',
+      parentPostId: 'b_ov',
+      rootPostId: 'r_ov',
+      repostOf: 'q_ov',
+      content: `@groq ${'T'.repeat(300)}`,
+    });
+
+    const ctx = await buildContext(
+      {
+        targetPostId: 'trig_ov',
+        triggerPost: trigger,
+        agentTag: 'groq',
+        targetProvider: 'groq',
+      },
+      buildGraphDeps([root, quote, h1, a1, h2, a2, branch, trigger]),
+    );
+
+    expect(ctx.contextChars).toBeLessThanOrEqual(2800);
+    const preamble = ctx.messages[0].content;
+    for (const tag of ['root_post', 'quoted_post', 'sibling_replies', 'thread_summary', 'recent_branch']) {
+      const opens = preamble.includes(`<${tag}>`) || preamble.includes(`<${tag} `);
+      const closes = preamble.includes(`</${tag}>`);
+      expect(opens).toBe(closes);
+    }
+
+    // Over-budget nativePairs alone (with no preamble) must trim oldest pair first
+    const npCtx = await buildContext(
+      {
+        targetPostId: 'np_trig',
+        triggerPost: makeNode({ _id: 'np_trig', parentPostId: 'np_a2', content: `@groq ${'X'.repeat(300)}` }),
+        agentTag: 'groq',
+        targetProvider: 'groq',
+        ancestors: [
+          makeNode({ _id: 'np_h1', content: 'H1'.repeat(200) }),
+          makeNode({
+            _id: 'np_a1',
+            parentPostId: 'np_h1',
+            author: { handle: 'groq', name: 'Groq', isAI: true, aiTag: 'groq' },
+            aiMeta: { providerUsed: 'groq', category: 'quick_qa' },
+            content: 'P1'.repeat(700),
+          }),
+          makeNode({ _id: 'np_h2', parentPostId: 'np_a1', content: 'H2'.repeat(200) }),
+          makeNode({
+            _id: 'np_a2',
+            parentPostId: 'np_h2',
+            author: { handle: 'groq', name: 'Groq', isAI: true, aiTag: 'groq' },
+            aiMeta: { providerUsed: 'groq', category: 'quick_qa' },
+            content: 'P2'.repeat(700),
+          }),
+        ],
+      },
+      buildGraphDeps([]),
+    );
+    expect(npCtx.contextChars).toBeLessThanOrEqual(2800);
+  });
 });
 
 describe('B2 checkpoints & heuristic summary', () => {

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PostDTO } from '@shared';
+import type { PendingAIReplyDTO, PostDTO } from '@shared';
 import { useDebounce } from '../../frontend/src/hooks/useDebounce';
 import { useKeyboardShortcuts } from '../../frontend/src/hooks/useKeyboardShortcuts';
 import { usePolling } from '../../frontend/src/hooks/usePolling';
+import { useSSE } from '../../frontend/src/hooks/useSSE';
 import {
   formatCount,
   formatFullTimestamp,
@@ -131,6 +132,43 @@ describe('frontend/src/utils/tokenizer.ts', () => {
       { type: 'code', value: 'x', isBlock: false },
       { type: 'text', value: ' ' },
       { type: 'code', value: 'code', isBlock: true },
+    ]);
+  });
+
+  it('preserves balanced URL parentheses while excluding trailing closing parens', () => {
+    expect(
+      tokenizeText(
+        'See https://en.wikipedia.org/wiki/Foo_(bar) and (https://en.wikipedia.org/wiki/Baz_(qux)) or (https://example.com/a).',
+      ),
+    ).toEqual([
+      { type: 'text', value: 'See ' },
+      {
+        type: 'link',
+        value: 'https://en.wikipedia.org/wiki/Foo_(bar)',
+        href: 'https://en.wikipedia.org/wiki/Foo_(bar)',
+      },
+      { type: 'text', value: ' and (' },
+      {
+        type: 'link',
+        value: 'https://en.wikipedia.org/wiki/Baz_(qux)',
+        href: 'https://en.wikipedia.org/wiki/Baz_(qux)',
+      },
+      { type: 'text', value: ')' },
+      { type: 'text', value: ' or (' },
+      { type: 'link', value: 'https://example.com/a', href: 'https://example.com/a' },
+      { type: 'text', value: ').' },
+    ]);
+  });
+
+  it('strips opening language identifier line from fenced code blocks', () => {
+    expect(tokenizeText('```ts\nconst a = 1;\n```')).toEqual([
+      { type: 'code', value: 'const a = 1;', isBlock: true },
+    ]);
+    expect(tokenizeText('```c++\r\nint x;\r\n```')).toEqual([
+      { type: 'code', value: 'int x;', isBlock: true },
+    ]);
+    expect(tokenizeText('```\n  indented\n```')).toEqual([
+      { type: 'code', value: '  indented', isBlock: true },
     ]);
   });
 });
@@ -264,5 +302,39 @@ describe('frontend hooks', () => {
     const deleted = await authed.current.handleDelete('p1');
     expect(deleted).toBe(true);
     expect(mockFeed.deletePost).toHaveBeenCalledWith('p1');
+  });
+
+  it('useSSE rejects malformed done payloads without invoking onDone', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: done\ndata: {"post":{"id":"   "}}\n\n'));
+        controller.close();
+      },
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    );
+
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    const pending: PendingAIReplyDTO[] = [
+      { pendingId: 'pend-bad', targetPostId: 'root-1', triggerTag: 'grok' },
+    ];
+
+    const { result, unmount } = renderHook(() => useSSE(pending, { onDone, onError }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(pending[0], {
+      message: 'Received malformed AI response payload',
+    });
+    expect(result.current.streamsById['pend-bad']?.status).toBe('error');
+
+    fetchSpy.mockRestore();
+    unmount();
   });
 });

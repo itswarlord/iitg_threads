@@ -359,6 +359,7 @@ export async function likePost(
   try {
     const id = String(req.params.id ?? '').trim();
     const { active, count } = await togglePostArrayField(id, req.user!.id, 'likes', 'like');
+    await Promise.all([invalidateForYouLatest(), invalidateTrends()]);
     res.status(200).json({ liked: active, likesCount: count });
   } catch (err) {
     next(err);
@@ -373,6 +374,7 @@ export async function repostPost(
   try {
     const id = String(req.params.id ?? '').trim();
     const { active, count } = await togglePostArrayField(id, req.user!.id, 'reposts', 'repost');
+    await Promise.all([invalidateForYouLatest(), invalidateTrends()]);
     res.status(200).json({ reposted: active, repostsCount: count });
   } catch (err) {
     next(err);

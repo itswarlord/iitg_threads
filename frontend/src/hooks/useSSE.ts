@@ -175,8 +175,18 @@ export function useSSE(
             });
             callbacksRef.current?.onDelta?.(pending, chunk);
           } else if (type === 'done') {
+            const candidate = (parsed as { post?: unknown } | null)?.post;
+            if (
+              !candidate ||
+              typeof candidate !== 'object' ||
+              typeof (candidate as { id?: unknown }).id !== 'string' ||
+              !(candidate as { id: string }).id.trim()
+            ) {
+              failStream({ message: 'Received malformed AI response payload' });
+              return;
+            }
             terminalReceived = true;
-            const post = (parsed as { post: PostDTO }).post;
+            const post = candidate as PostDTO;
             setStreamsById((prev) => {
               const cur = prev[pendingId];
               if (!cur) return prev;

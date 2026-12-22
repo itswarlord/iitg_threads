@@ -98,7 +98,7 @@ export function LeftSidebar({ onComposeClick }: LeftSidebarProps) {
       </div>
 
       {user ? (
-        <div className="flex items-center justify-center xl:justify-between gap-2 rounded-full p-2.5 transition-colors hover:bg-[#EFF3F4]">
+        <div className="flex flex-col xl:flex-row items-center justify-center xl:justify-between gap-1.5 xl:gap-2 rounded-full p-2 xl:p-2.5 transition-colors hover:bg-[#EFF3F4]">
           <button
             type="button"
             onClick={() => navigate(`/profile/${user.handle}`)}
@@ -118,7 +118,7 @@ export function LeftSidebar({ onComposeClick }: LeftSidebarProps) {
             }}
             aria-label="Log out"
             title="Log out"
-            className="hidden xl:flex rounded-full p-2 text-[#536471] transition-colors hover:bg-white hover:text-[#F4212E]"
+            className="flex rounded-full p-2 text-[#536471] transition-colors hover:bg-white hover:text-[#F4212E]"
           >
             <LogOut className="h-4 w-4" />
           </button>

@@ -336,8 +336,11 @@ export function PostCard({
               />
             </button>
 
-            <div className="inline-flex items-center gap-1 py-1 pr-1 text-[#536471]">
-              <BarChart2 className="h-4 w-4" />
+            <div
+              aria-label={`${formatCount(post.views) || 0} ${post.views === 1 ? 'view' : 'views'}`}
+              className="inline-flex items-center gap-1 py-1 pr-1 text-[#536471]"
+            >
+              <BarChart2 className="h-4 w-4" aria-hidden="true" />
               <span>{formatCount(post.views)}</span>
             </div>
           </div>

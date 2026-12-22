@@ -147,6 +147,7 @@ postSchema.index({ parentPostId: 1, deletedAt: 1, createdAt: -1 });
 postSchema.index({ rootPostId: 1, createdAt: 1 });
 postSchema.index({ author: 1, deletedAt: 1, createdAt: -1 });
 postSchema.index({ hashtags: 1, deletedAt: 1, createdAt: -1 });
+postSchema.index({ repostOf: 1 }, { sparse: true });
 postSchema.index({ seedKey: 1 }, { unique: true, sparse: true });
 
 export type PostSchemaType = InferSchemaType<typeof postSchema>;

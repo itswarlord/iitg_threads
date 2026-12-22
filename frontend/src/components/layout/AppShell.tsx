@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -34,6 +34,14 @@ export function AppShell({
   const { user, suggestions } = useAuth();
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
+
+  useEffect(() => {
+    if (!composeOpen) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    return () => {
+      if (prevFocused?.isConnected) prevFocused.focus();
+    };
+  }, [composeOpen]);
 
   useKeyboardShortcuts({
     onCompose: () => setComposeOpen(true),

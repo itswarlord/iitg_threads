@@ -4,6 +4,7 @@ import {
   estimateTokens,
   executeProviderWithFallback,
   type FetchFn,
+  parseSSEJson,
   parseSSEStream,
   readErrorDetail,
 } from './sseParser';
@@ -92,7 +93,10 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Provide
       return getModel(req);
     },
 
-    async generateStream(req: LLMRequest, onDelta: (chunk: string) => void): Promise<LLMResult> {
+    async generateStream(
+      req: LLMRequest,
+      onDelta: (chunk: string) => boolean | void,
+    ): Promise<LLMResult> {
       const apiKey = getApiKey();
       const model = getModel(req);
       if (!apiKey || !model) {
@@ -164,7 +168,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Provide
           let completionTokens = 0;
 
           await parseSSEStream(res.body, (payload) => {
-            const parsed = JSON.parse(payload) as GeminiResponsePayload;
+            const parsed = parseSSEJson<GeminiResponsePayload>('gemini', payload);
             const text = extractGeminiText(parsed);
             if (text) {
               fullText += text;

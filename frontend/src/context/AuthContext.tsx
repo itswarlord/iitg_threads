@@ -77,11 +77,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await refreshSuggestions();
       } catch (err) {
         if (cancelled) return;
-        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 401 || err.status === 403 || err.status === 404)
+        ) {
           setStoredUserId(null);
+          setUser(null);
+          setSuggestions([]);
         }
-        setUser(null);
-        setSuggestions([]);
       } finally {
         if (!cancelled) {
           setInitializing(false);

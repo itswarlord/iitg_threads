@@ -15,14 +15,28 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
 }
 
 const CODE_SPLIT_REGEX = /(```[\s\S]*?```|`[^`\n]+`)/g;
-const INLINE_ENTITY_REGEX = /(https?:\/\/[^\s<>"')]+|@[a-zA-Z0-9_]{1,20}|#[a-zA-Z0-9_]{1,50})/g;
+const INLINE_ENTITY_REGEX = /(https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_]{1,20}|#[a-zA-Z0-9_]{1,50})/g;
 
 function trimTrailingUrlPunctuation(raw: string): { url: string; trailing: string } {
   let url = raw;
   let trailing = '';
-  while (/[.,!?;:]$/.test(url)) {
-    trailing = url.slice(-1) + trailing;
-    url = url.slice(0, -1);
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (/[.,!?;:]/.test(last)) {
+      trailing = last + trailing;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ')') {
+      const opens = (url.match(/\(/g) ?? []).length;
+      const closes = (url.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
   }
   return { url, trailing };
 }
@@ -81,7 +95,10 @@ export function tokenizeText(content: string): TextToken[] {
   for (const part of parts) {
     if (!part) continue;
     if (part.startsWith('```') && part.endsWith('```') && part.length >= 6) {
-      const inner = part.slice(3, -3).replace(/^\n/, '').replace(/\n$/, '');
+      const inner = part
+        .slice(3, -3)
+        .replace(/^[a-zA-Z0-9_+#.-]*[ \t]*\r?\n/, '')
+        .replace(/\r?\n$/, '');
       tokens.push({ type: 'code', value: inner, isBlock: true });
     } else if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
       tokens.push({ type: 'code', value: part.slice(1, -1), isBlock: false });

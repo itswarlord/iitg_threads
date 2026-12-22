@@ -5,6 +5,7 @@ import {
   estimatePromptTokens,
   estimateTokens,
   executeProviderWithFallback,
+  parseSSEJson,
   parseSSEStream,
   readErrorDetail,
 } from '../../backend/src/services/llm/providers/sseParser';
@@ -135,6 +136,46 @@ describe('backend/src/services/llm/providers/sseParser.ts', () => {
       }),
     ).rejects.toThrow('dropped');
     expect(nonStreamAfterChunk).not.toHaveBeenCalled();
+
+    const nonStreamAfterBuffered = vi.fn(async () => ({
+      content: 'recovered-from-buffered',
+      modelUsed: 'llama',
+      promptTokens: 5,
+      completionTokens: 3,
+    }));
+    const bufferedRes = await executeProviderWithFallback({
+      provider: 'groq',
+      sleepFn: async () => {},
+      onDelta: () => false,
+      streamCall: async (_sig, emitChunk) => {
+        emitChunk('[@groq]: ');
+        throw new ProviderError({
+          provider: 'groq',
+          kind: 'server',
+          message: 'stream reset before flush',
+          retryable: true,
+          countsTowardCircuit: true,
+        });
+      },
+      nonStreamCall: nonStreamAfterBuffered,
+    });
+    expect(bufferedRes.content).toBe('recovered-from-buffered');
+    expect(nonStreamAfterBuffered).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws ProviderError cleanly for mid-stream error JSON and malformed SSE payloads', () => {
+    expect(() =>
+      parseSSEJson('groq', JSON.stringify({ error: { message: 'rate limit', code: 429 } })),
+    ).toThrow(ProviderError);
+    expect(() =>
+      parseSSEJson('groq', JSON.stringify({ error: { message: 'rate limit', code: 429 } })),
+    ).toThrow(/rate limit/);
+
+    expect(() =>
+      parseSSEJson('gemini', JSON.stringify({ error: { message: 'quota', status: 'RESOURCE_EXHAUSTED' } })),
+    ).toThrow(/429/);
+
+    expect(() => parseSSEJson('openrouter', '{not-json')).toThrow(ProviderError);
   });
 });
 

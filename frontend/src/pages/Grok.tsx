@@ -317,47 +317,55 @@ export default function Grok() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFF3F4] bg-white">
-                {telemetry.recentDecisions.map((item) => (
-                  <tr
-                    key={`${item.postId}-${item.createdAt}`}
-                    onClick={() => navigate(`/post/${item.postId}`)}
-                    className="cursor-pointer transition-colors hover:bg-[#F7F9F9]"
-                  >
-                    <td className="px-3.5 py-2.5 font-semibold text-[#1D9BF0]">
-                      @{item.triggerTag}
-                    </td>
-                    <td className="px-3.5 py-2.5 font-semibold capitalize text-[#0F1419]">
-                      {item.providerUsed}
-                    </td>
-                    <td className="px-3.5 py-2.5 text-[#536471]">{item.category}</td>
-                    <td className="px-3.5 py-2.5 text-[#0F1419]">{item.latencyMs}ms</td>
-                    <td className="px-3.5 py-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {item.cacheHit && (
-                          <span className="rounded-full bg-[#00BA7C]/15 px-2 py-0.5 text-[11px] font-semibold text-[#008A5C]">
-                            cache
-                          </span>
-                        )}
-                        {item.fallbackUsed && (
-                          <span className="rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
-                            fallback
-                          </span>
-                        )}
-                        {item.checkpointMode !== 'none' && (
-                          <span className="rounded-full bg-[#1D9BF0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
-                            B2:{item.checkpointMode}
-                          </span>
-                        )}
-                        {!item.cacheHit && !item.fallbackUsed && item.checkpointMode === 'none' && (
-                          <span className="text-[#536471]">—</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3.5 py-2.5 text-[#536471]">
-                      {formatRelativeTime(item.createdAt)}
+                {telemetry.recentDecisions.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-3.5 py-6 text-center text-[13px] text-[#536471]">
+                      No routing decisions yet. Mention @grok in a post to see live telemetry.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  telemetry.recentDecisions.map((item) => (
+                    <tr
+                      key={`${item.postId}-${item.createdAt}`}
+                      onClick={() => navigate(`/post/${item.postId}`)}
+                      className="cursor-pointer transition-colors hover:bg-[#F7F9F9]"
+                    >
+                      <td className="px-3.5 py-2.5 font-semibold text-[#1D9BF0]">
+                        @{item.triggerTag}
+                      </td>
+                      <td className="px-3.5 py-2.5 font-semibold capitalize text-[#0F1419]">
+                        {item.providerUsed}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-[#536471]">{item.category}</td>
+                      <td className="px-3.5 py-2.5 text-[#0F1419]">{item.latencyMs}ms</td>
+                      <td className="px-3.5 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {item.cacheHit && (
+                            <span className="rounded-full bg-[#00BA7C]/15 px-2 py-0.5 text-[11px] font-semibold text-[#008A5C]">
+                              cache
+                            </span>
+                          )}
+                          {item.fallbackUsed && (
+                            <span className="rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
+                              fallback
+                            </span>
+                          )}
+                          {item.checkpointMode !== 'none' && (
+                            <span className="rounded-full bg-[#1D9BF0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+                              B2:{item.checkpointMode}
+                            </span>
+                          )}
+                          {!item.cacheHit && !item.fallbackUsed && item.checkpointMode === 'none' && (
+                            <span className="text-[#536471]">—</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-[#536471]">
+                        {formatRelativeTime(item.createdAt)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
