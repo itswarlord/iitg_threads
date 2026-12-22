@@ -4,6 +4,7 @@ import { env } from '../config/env';
 const AI_TAG_SET = new Set<AITag>(['grok', 'gemini', 'groq', 'openrouter']);
 const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```/g;
 const HASHTAG_RE = /(?<![a-zA-Z0-9_])#([a-zA-Z0-9_]+)/g;
+const HEX_COLOR_RE = /^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const MENTION_RE = /(?<![a-zA-Z0-9_])@([a-zA-Z0-9_]+)/g;
 
 export interface ParsedPostText {
@@ -19,6 +20,7 @@ export function parsePostText(content: string): ParsedPostText {
   const seenHashtags = new Set<string>();
   for (const match of stripped.matchAll(HASHTAG_RE)) {
     const tag = match[1].toLowerCase();
+    if (HEX_COLOR_RE.test(tag)) continue;
     if (!seenHashtags.has(tag)) {
       seenHashtags.add(tag);
       hashtags.push(tag);

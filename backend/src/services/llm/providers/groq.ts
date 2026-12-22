@@ -34,7 +34,10 @@ export function createGroqAdapter(options: GroqAdapterOptions = {}): ProviderAda
 
     resolveModel,
 
-    async generateStream(req: LLMRequest, onDelta: (chunk: string) => void): Promise<LLMResult> {
+    async generateStream(
+      req: LLMRequest,
+      onDelta: (chunk: string) => boolean | void,
+    ): Promise<LLMResult> {
       const apiKey = getApiKey();
       const model = resolveModel(req);
       if (!apiKey || !model) {

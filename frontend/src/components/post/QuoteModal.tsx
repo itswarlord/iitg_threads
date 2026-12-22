@@ -18,6 +18,16 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
 
+  const isOpen = Boolean(post);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    return () => {
+      if (prevFocused?.isConnected) prevFocused.focus();
+    };
+  }, [isOpen]);
+
   useEffect(() => {
     if (!post) return;
     const onKeyDown = (e: KeyboardEvent) => {

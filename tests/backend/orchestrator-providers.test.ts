@@ -1176,6 +1176,62 @@ describe('orchestrator multi-tag execution, failover, failure persistence & retr
       warnSpy.mockRestore();
     }
   });
+
+  it('does not flip metaEmitted when leading tag prefix is still buffered before provider error', async () => {
+    const { deps } = createInMemoryOrchestratorDeps({
+      configuredProviders: new Set(['gemini', 'groq']),
+      adapters: {
+        gemini: {
+          provider: 'gemini',
+          isConfigured: () => true,
+          resolveModel: () => 'gemini-2.5-flash',
+          generateStream: async (_req, onDelta) => {
+            expect(onDelta('[@grok]: ')).toBe(false);
+            throw classifyHttpError('gemini', 503, 'dropped mid-prefix');
+          },
+        },
+        groq: {
+          provider: 'groq',
+          isConfigured: () => true,
+          resolveModel: () => 'llama-fast',
+          generateStream: async (_req, onDelta) => {
+            onDelta('Clean fallback reply');
+            return {
+              content: 'Clean fallback reply',
+              modelUsed: 'llama-fast',
+              promptTokens: 10,
+              completionTokens: 4,
+            };
+          },
+        },
+      },
+    });
+
+    const pending = await orchestrator.triggerForPost(
+      {
+        post: {
+          _id: 'post-buffered-prefix',
+          author: { handle: 'alice', name: 'Alice', isAI: false },
+          content: '@grok fix `ReferenceError` in buffered stream handler',
+          parentPostId: null,
+          rootPostId: null,
+          repostOf: null,
+        },
+        triggerAuthorId: 'user-1',
+        triggerAuthorHandle: 'alice',
+        aiTags: ['grok'],
+        clientIp: '127.0.0.1',
+      },
+      deps,
+    );
+    await orchestrator.waitForIdle();
+
+    const snap = aiStreamBus.getSnapshot(pending[0].pendingId);
+    expect(snap?.finalPost?.aiStatus).toBe('ok');
+    expect(snap?.finalPost?.aiMeta?.providerUsed).toBe('groq');
+    expect(snap?.finalPost?.aiMeta?.fallbackUsed).toBe(true);
+    expect(snap?.finalPost?.content).toBe('Clean fallback reply');
+  });
 });
 
 describe('streamPostAI & testGrokRoute controllers', () => {

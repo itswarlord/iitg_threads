@@ -127,6 +127,7 @@ async function defaultSummarizeWithGroq(prompt: string): Promise<string> {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  timer.unref?.();
 
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {

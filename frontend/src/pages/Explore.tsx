@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Hash, Newspaper, Search } from 'lucide-react';
 import type { PostDTO, UserDTO } from '@shared';
 import { apiRequest } from '../api/client';
@@ -262,10 +262,12 @@ export default function Explore() {
               {matchedUsers.map((candidate) => (
                 <div
                   key={candidate.id}
-                  onClick={() => navigate(`/profile/${candidate.handle}`)}
-                  className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F7F9F9]"
+                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F7F9F9]"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <Link
+                    to={`/profile/${candidate.handle}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
                     <AvatarBadge
                       name={candidate.name}
                       handle={candidate.handle}
@@ -290,7 +292,7 @@ export default function Explore() {
                         </p>
                       )}
                     </div>
-                  </div>
+                  </Link>
 
                   {user?.id !== candidate.id && (
                     <FollowButton

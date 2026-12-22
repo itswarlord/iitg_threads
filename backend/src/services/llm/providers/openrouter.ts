@@ -31,7 +31,10 @@ export function createOpenRouterAdapter(
       return getModel(req);
     },
 
-    async generateStream(req: LLMRequest, onDelta: (chunk: string) => void): Promise<LLMResult> {
+    async generateStream(
+      req: LLMRequest,
+      onDelta: (chunk: string) => boolean | void,
+    ): Promise<LLMResult> {
       const apiKey = getApiKey();
       const model = getModel(req);
       if (!apiKey || !model) {

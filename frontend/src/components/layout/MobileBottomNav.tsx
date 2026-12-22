@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Bell, Feather, Home, Search, Sparkles, User } from 'lucide-react';
+import { Bell, Bookmark, Feather, Home, Search, Sparkles, User } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
 
@@ -21,6 +21,7 @@ export function MobileBottomNav({ onComposeClick }: MobileBottomNavProps) {
       icon: Bell,
       badge: unreadNotificationsCount,
     },
+    { to: '/bookmarks', label: 'Bookmarks', icon: Bookmark },
     {
       to: user ? `/profile/${user.handle}` : '/auth',
       label: 'Profile',
@@ -59,7 +60,7 @@ export function MobileBottomNav({ onComposeClick }: MobileBottomNavProps) {
             >
               {({ isActive }) => (
                 <span className="relative">
-                  <Icon className="h-6 w-6" strokeWidth={isActive ? 2.5 : 2} />
+                  <Icon className="h-[22px] w-[22px] sm:h-6 sm:w-6" strokeWidth={isActive ? 2.5 : 2} />
                   {item.badge ? (
                     <span className="absolute -right-1.5 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D9BF0] px-1 text-[10px] font-bold text-white">
                       {item.badge > 9 ? '9+' : item.badge}

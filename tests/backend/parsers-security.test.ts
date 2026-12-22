@@ -25,6 +25,13 @@ describe('parsers & security utils', () => {
     expect(parsed.hashtags).toEqual(['sysdesign', 'node20']);
   });
 
+  it('skips 6- and 8-char CSS hex color codes while keeping real hashtags', () => {
+    const parsed = parsePostText(
+      'Palette: #FFFFFF #0F1419 #EFF3F4 #abc123 #1d9bf0ff vs #TypeScript #f00 #deadbeef',
+    );
+    expect(parsed.hashtags).toEqual(['typescript', 'f00']);
+  });
+
   it('escapes regex metacharacters, XML framing tags, and unsafe URLs', () => {
     expect(escapeRegex('c++ (v2)?')).toBe('c\\+\\+ \\(v2\\)\\?');
     expect(escapeRegex('a.b[0]*^$|\\')).toBe('a\\.b\\[0\\]\\*\\^\\$\\|\\\\');

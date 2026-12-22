@@ -161,7 +161,12 @@ export function FeedProvider({ children }: { children: ReactNode }) {
     for (const item of items) {
       next[item.id] = item;
       if (item.repostOf) {
-        next[item.repostOf.id] = next[item.repostOf.id] ?? item.repostOf;
+        const existing = next[item.repostOf.id];
+        if (!existing) {
+          next[item.repostOf.id] = item.repostOf;
+        } else if (item.repostOf.deleted && !existing.deleted) {
+          next[item.repostOf.id] = { ...makeTombstone(existing), ...item.repostOf, deleted: true };
+        }
       }
     }
     postsByIdRef.current = next;

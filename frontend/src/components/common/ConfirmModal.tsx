@@ -23,6 +23,14 @@ export function ConfirmModal({
 }: ConfirmModalProps) {
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    return () => {
+      if (prevFocused?.isConnected) prevFocused.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();

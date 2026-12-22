@@ -13,7 +13,7 @@ import { StreamingReplyCard } from '../../frontend/src/components/post/Streaming
 import { AuthProvider, useAuth } from '../../frontend/src/context/AuthContext';
 import { FeedProvider, useFeed } from '../../frontend/src/context/FeedContext';
 import { useKeyboardShortcuts } from '../../frontend/src/hooks/useKeyboardShortcuts';
-import { MOCK_POSTS } from '../../frontend/src/mocks/seedData';
+import { MOCK_NEWS, MOCK_POSTS, MOCK_TRENDS } from '../../frontend/src/mocks/seedData';
 
 afterEach(() => {
   cleanup();
@@ -178,9 +178,26 @@ describe('Stage 1 Core Components', () => {
     expect(onDelete).toHaveBeenCalledWith(aiPost.id);
   });
 
-  it('renders FailedReplyCard retry button, StreamingReplyCard, and 3-column AppShell', () => {
+  it('renders FailedReplyCard retry button, StreamingReplyCard, and 3-column AppShell', async () => {
     const onRetryAI = vi.fn();
     const failedPost = MOCK_POSTS.find((p) => p.aiStatus === 'failed')!;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/trends')) {
+          return new Response(JSON.stringify({ trends: MOCK_TRENDS, news: MOCK_NEWS }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
 
     render(
       <MemoryRouter>
@@ -212,12 +229,13 @@ describe('Stage 1 Core Components', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText(/Today’s News/i)).toBeTruthy();
+    expect(await screen.findByText(/Today’s News/i)).toBeTruthy();
     expect(screen.getByText(/What’s happening/i)).toBeTruthy();
     expect(screen.getByText(/Routing stream chunk/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(onRetryAI).toHaveBeenCalledWith(failedPost.id);
+    vi.unstubAllGlobals();
   });
 
   it('omits bottom hairline border on tombstones when showThreadLine is true', () => {

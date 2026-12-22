@@ -141,6 +141,7 @@ export async function suggestions(req: Request, res: Response, next: NextFunctio
       _id: { $ne: viewer._id, $nin: viewer.following },
       $or: [{ onboarded: true }, { isAI: true }],
     })
+      .sort({ isAI: -1, createdAt: -1 })
       .limit(30)
       .lean();
 

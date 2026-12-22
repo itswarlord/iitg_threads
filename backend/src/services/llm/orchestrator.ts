@@ -66,36 +66,39 @@ export function stripLeadingSpeakerTag(text: string): string {
 }
 
 function createLeadingTagStripper(emit: (chunk: string) => void): {
-  push: (chunk: string) => void;
+  push: (chunk: string) => boolean;
   flush: () => void;
 } {
   let decided = false;
   let head = '';
 
-  const flushHead = () => {
-    if (decided) return;
+  const flushHead = (): boolean => {
+    if (decided) return false;
     decided = true;
     const cleaned = stripLeadingSpeakerTag(head);
     head = '';
-    if (cleaned) emit(cleaned);
+    if (cleaned) {
+      emit(cleaned);
+      return true;
+    }
+    return false;
   };
 
   return {
-    push(chunk: string) {
-      if (!chunk) return;
+    push(chunk: string): boolean {
+      if (!chunk) return false;
       if (decided) {
         emit(chunk);
-        return;
+        return true;
       }
       head += chunk;
       const trimmed = head.trimStart();
-      if (!trimmed) return;
+      if (!trimmed) return false;
       if (
         (!trimmed.startsWith('[') && !trimmed.startsWith('@')) ||
         (trimmed.length >= 2 && !trimmed.startsWith('[@') && !trimmed.startsWith('@'))
       ) {
-        flushHead();
-        return;
+        return flushHead();
       }
       const stripped = stripLeadingSpeakerTag(head);
       if (
@@ -107,11 +110,12 @@ function createLeadingTagStripper(emit: (chunk: string) => void): {
         decided = true;
         head = '';
         emit(stripped);
-        return;
+        return true;
       }
       if (head.length >= 32 || head.includes('\n')) {
-        flushHead();
+        return flushHead();
       }
+      return false;
     },
     flush() {
       flushHead();

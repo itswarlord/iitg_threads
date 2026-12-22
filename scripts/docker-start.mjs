@@ -76,14 +76,15 @@ function promptHidden(label) {
     const stdin = process.stdin;
     process.stdout.write(`${label}: `);
     let value = '';
+    const hasRawMode = typeof stdin.setRawMode === 'function';
     const wasRaw = Boolean(stdin.isRaw);
-    stdin.setRawMode(true);
+    if (hasRawMode) stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding('utf8');
 
     const cleanup = () => {
       stdin.off('data', onData);
-      stdin.setRawMode(wasRaw);
+      if (hasRawMode) stdin.setRawMode(wasRaw);
       stdin.pause();
     };
 
