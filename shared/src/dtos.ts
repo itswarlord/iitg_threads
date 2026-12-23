@@ -254,8 +254,6 @@ export interface GrokTelemetryDTO {
   }>;
 }
 
-// --- 3-Tier User Context, Graph & Dual MRI Scan DTOs ---
-
 export type UserSignalType =
   | 'view'
   | 'search'
