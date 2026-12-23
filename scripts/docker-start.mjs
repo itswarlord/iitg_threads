@@ -22,18 +22,10 @@ const PROMPTS = [
 
 const log = (msg) => console.log(`[docker-start] ${msg}`);
 
-/** @param {string} raw */
 export function sanitizeEnvValue(raw) {
   return raw.replace(/[\r\n]+/g, '').trim();
 }
 
-/**
- * Updates matching KEY=VALUE entries in an env template while preserving comments and order.
- * Keys mapped to `''` clear placeholder values; omitted keys are left untouched.
- *
- * @param {string} template
- * @param {Record<string, string>} updates
- */
 export function applyEnvUpdates(template, updates) {
   const eol = template.includes('\r\n') ? '\r\n' : '\n';
   const lines = template.split(/\r?\n/);
@@ -54,7 +46,6 @@ export function applyEnvUpdates(template, updates) {
   return nextLines.join(eol);
 }
 
-/** @param {string} label */
 function promptVisible(label) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -70,7 +61,6 @@ function promptVisible(label) {
   });
 }
 
-/** @param {string} label */
 function promptHidden(label) {
   return new Promise((resolve) => {
     const stdin = process.stdin;
@@ -89,7 +79,6 @@ function promptHidden(label) {
     };
 
     const onData = (chunk) => {
-      // Ignore terminal navigation escape sequences (e.g. arrow keys).
       if (/^\x1b\[[0-9;]*[A-Za-z~]$/.test(chunk)) return;
       for (const ch of chunk) {
         if (ch === '\u0003') {
@@ -107,7 +96,6 @@ function promptHidden(label) {
           value = value.slice(0, -1);
           continue;
         }
-        // Ignore control chars such as arrow-key escape bytes.
         if (ch >= ' ') value += ch;
       }
     };
@@ -133,11 +121,9 @@ async function maybeCreateEnvFile() {
   log('No .env found. Configure optional LLM settings (saved only to gitignored .env).');
   log('Press Enter to skip any field. API key input is hidden.');
 
-  /** @type {Record<string, string>} */
   const updates = {};
   for (const field of PROMPTS) {
     const answer = field.secret ? await promptHidden(field.label) : await promptVisible(field.label);
-    // Clear placeholder strings in .env.example when the user skips an API key.
     updates[field.key] = answer;
   }
 
@@ -147,13 +133,11 @@ async function maybeCreateEnvFile() {
   log('Saved .env locally (not logged or committed).');
 }
 
-/** @param {string} cmd */
 function hasCommand(cmd) {
   const checker = IS_WIN ? 'where' : 'which';
   return spawnSync(checker, [cmd], { stdio: 'ignore', timeout: 3000 }).status === 0;
 }
 
-/** @returns {{ cmd: string; prefix: string[] } | null} */
 function detectDockerCompose() {
   if (!hasCommand('docker')) return null;
   if (spawnSync('docker', ['info'], { stdio: 'ignore', timeout: 8000 }).status !== 0) return null;

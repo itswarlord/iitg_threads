@@ -18,9 +18,7 @@ const NPM_BIN = IS_WIN ? 'npm.cmd' : 'npm';
 const log = (msg) => console.log(`[start] ${msg}`);
 const warn = (msg) => console.warn(`[start] WARN: ${msg}`);
 
-/** @param {string} content */
 export function parseEnvFile(content) {
-  /** @type {Record<string, string>} */
   const vars = {};
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -44,16 +42,11 @@ export function parseEnvFile(content) {
   return vars;
 }
 
-/** @param {string} host */
 export function isLocalHost(host) {
   const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
   return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1' || normalized === '0.0.0.0';
 }
 
-/**
- * @param {string} entry
- * @param {number} defaultPort
- */
 function parseHostPort(entry, defaultPort) {
   const trimmed = entry.trim();
   if (!trimmed) return { host: 'localhost', port: defaultPort };
@@ -77,10 +70,6 @@ function parseHostPort(entry, defaultPort) {
   return { host: trimmed, port: defaultPort };
 }
 
-/**
- * @param {string | undefined} rawUrl
- * @param {'mongo' | 'redis'} kind
- */
 export function parseServiceEndpoint(rawUrl, kind) {
   const defaultHost = 'localhost';
   const defaultPort = kind === 'mongo' ? 27017 : 6379;
@@ -118,18 +107,13 @@ export function parseServiceEndpoint(rawUrl, kind) {
   }
 }
 
-/**
- * @param {'mongo' | 'redis'} service
- * @param {string} platform
- */
 export function getNativeServiceCommands(service, platform) {
   if (platform === 'linux') {
     const units = service === 'mongo' ? ['mongod'] : ['redis-server', 'redis'];
-    /** @type {Array<{ cmd: string; args: string[]; label: string }>} */
     const cmds = [];
     for (const unit of units) {
       cmds.push({ cmd: 'systemctl', args: ['start', unit], label: `systemctl start ${unit}` });
-      // -n prevents blocking indefinitely on an interactive sudo password prompt.
+      // -n avoids blocking on sudo prompt.
       cmds.push({ cmd: 'sudo', args: ['-n', 'systemctl', 'start', unit], label: `sudo -n systemctl start ${unit}` });
       cmds.push({ cmd: 'service', args: [unit, 'start'], label: `service ${unit} start` });
       cmds.push({ cmd: 'sudo', args: ['-n', 'service', unit, 'start'], label: `sudo -n service ${unit} start` });
@@ -156,12 +140,6 @@ export function getNativeServiceCommands(service, platform) {
   return [];
 }
 
-/**
- * @param {'mongo' | 'redis'} service
- * @param {string} platform
- * @param {{ host: string; port: number }} endpoint
- * @param {string} mongoDataDir
- */
 export function getDirectBinaryCandidate(service, platform, endpoint, mongoDataDir) {
   const bindHost = endpoint.host.includes(':') ? '::1' : '127.0.0.1';
   if (service === 'mongo') {
@@ -198,18 +176,12 @@ function loadConfig() {
   };
 }
 
-/** @param {string} cmd */
 function hasCommand(cmd) {
   const checker = IS_WIN ? 'where' : 'which';
   const res = spawnSync(checker, [cmd], { stdio: 'ignore', timeout: 3000 });
   return res.status === 0;
 }
 
-/**
- * @param {string} host
- * @param {number} port
- * @param {number} timeoutMs
- */
 function isPortOpen(host, port, timeoutMs = 800) {
   const probeHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   return new Promise((resolve) => {
@@ -225,11 +197,6 @@ function isPortOpen(host, port, timeoutMs = 800) {
   });
 }
 
-/**
- * @param {string} host
- * @param {number} port
- * @param {number} maxWaitMs
- */
 async function waitForPort(host, port, maxWaitMs) {
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
@@ -239,11 +206,6 @@ async function waitForPort(host, port, maxWaitMs) {
   return false;
 }
 
-/**
- * @param {string} cmd
- * @param {string[]} args
- * @param {boolean} inherit
- */
 function runSync(cmd, args, inherit = false) {
   const res = spawnSync(cmd, args, {
     cwd: ROOT_DIR,
@@ -254,7 +216,6 @@ function runSync(cmd, args, inherit = false) {
   return res.status === 0;
 }
 
-/** @returns {{ cmd: string; prefix: string[] } | null} */
 function detectDockerCompose() {
   if (!hasCommand('docker')) return null;
   if (!runSync('docker', ['info'])) return null;
@@ -267,7 +228,6 @@ function detectDockerCompose() {
   return null;
 }
 
-/** @param {import('node:child_process').ChildProcess} child */
 function terminateChild(child) {
   if (!child || child.exitCode !== null || child.killed) return;
   if (IS_WIN && child.pid) {
@@ -277,12 +237,6 @@ function terminateChild(child) {
   child.kill('SIGTERM');
 }
 
-/**
- * @param {'mongo' | 'redis'} service
- * @param {{ host: string; port: number; isLocal: boolean; isSrv: boolean }} endpoint
- * @param {boolean} required
- * @param {Array<{ child: import('node:child_process').ChildProcess; label: string }>} spawned
- */
 async function ensureService(service, endpoint, required, spawned) {
   const name = service === 'mongo' ? 'MongoDB' : 'Redis';
   const defaultPort = service === 'mongo' ? 27017 : 6379;
@@ -367,7 +321,6 @@ async function main() {
   const mongoEndpoint = parseServiceEndpoint(config.mongoUri, 'mongo');
   const redisEndpoint = parseServiceEndpoint(config.redisUrl, 'redis');
 
-  /** @type {Array<{ child: import('node:child_process').ChildProcess; label: string }>} */
   const spawned = [];
   let shuttingDown = false;
 
