@@ -39,6 +39,7 @@ function makePost(id: string, content: string, createdAt: string, author = { id:
     parentPostId: null,
     rootPostId: null,
     repostOf: null,
+    channel: 'general',
     hashtags: [],
     mentions: [],
     likesCount: 0,
@@ -239,6 +240,6 @@ describe('Medium frontend fixes (#18, #19, #20)', () => {
 
     fireEvent.change(searchInput, { target: { value: '' } });
     expect(within(main).queryByText('Second query result')).toBeNull();
-    expect(within(main).getByText('Today’s News')).toBeTruthy();
+    expect(within(main).getByText('Campus Notices')).toBeTruthy();
   });
 });

@@ -89,7 +89,7 @@ describe('Stage 1 Core Components', () => {
     fireEvent.change(textarea, { target: { value: 'Hello @grok', selectionStart: 11 } });
     expect(submitBtn.disabled).toBe(false);
     fireEvent.click(submitBtn);
-    expect(onSubmit).toHaveBeenCalledWith('Hello @grok');
+    expect(onSubmit).toHaveBeenCalledWith('Hello @grok', 'general');
   });
 
   it('runs keyboard shortcuts outside inputs and ignores them inside INPUT, TEXTAREA, and contentEditable', () => {
@@ -229,8 +229,8 @@ describe('Stage 1 Core Components', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Today’s News/i)).toBeTruthy();
-    expect(screen.getByText(/What’s happening/i)).toBeTruthy();
+    expect(await screen.findByText(/Campus Notices/i)).toBeTruthy();
+    expect(screen.getByText(/Campus Trending/i)).toBeTruthy();
     expect(screen.getByText(/Routing stream chunk/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
@@ -336,7 +336,7 @@ describe('Stage 1 Core Components', () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     await act(async () => {
-      await result.current.signup('new_student', 'secret123');
+      await result.current.signup('230101042', 'new_student', 'secret123');
     });
     expect(result.current.needsOnboarding).toBe(true);
 
@@ -410,6 +410,7 @@ describe('Stage 1 Core Components', () => {
       parentPostId: null,
       rootPostId: null,
       repostOf: null,
+      channel: 'general',
       hashtags: ['vitest'],
       mentions: [],
       likesCount: 0,

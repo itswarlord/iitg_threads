@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Calendar, Sparkles, X } from 'lucide-react';
-import { updateProfileSchema, type PostDTO, type UserDTO } from '@shared';
+import { ArrowLeft, BadgeCheck, Calendar, Sparkles, X } from 'lucide-react';
+import {
+  STUDENT_BRANCHES,
+  STUDENT_HOSTELS,
+  STUDENT_YEARS,
+  updateProfileSchema,
+  type PostDTO,
+  type UserDTO,
+} from '@shared';
 import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { EmptyState } from '../components/common/EmptyState';
@@ -32,6 +39,9 @@ export default function Profile() {
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
+  const [editHostel, setEditHostel] = useState('');
+  const [editBranch, setEditBranch] = useState('');
+  const [editYearLabel, setEditYearLabel] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -121,6 +131,9 @@ export default function Profile() {
     if (!displayUser) return;
     setEditName(displayUser.name);
     setEditBio(displayUser.bio);
+    setEditHostel(displayUser.flair?.hostel ?? '');
+    setEditBranch(displayUser.flair?.branch ?? '');
+    setEditYearLabel(displayUser.flair?.yearLabel ?? '');
     setEditError(null);
     setEditOpen(true);
   };
@@ -128,7 +141,13 @@ export default function Profile() {
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setEditError(null);
-    const parsed = updateProfileSchema.safeParse({ name: editName, bio: editBio });
+    const parsed = updateProfileSchema.safeParse({
+      name: editName,
+      bio: editBio,
+      hostel: editHostel,
+      branch: editBranch,
+      yearLabel: editYearLabel,
+    });
     if (!parsed.success) {
       setEditError(parsed.error.issues[0]?.message ?? 'Invalid profile details');
       return;
@@ -194,6 +213,12 @@ export default function Profile() {
             <h2 className="truncate text-[19px] font-extrabold text-[#0F1419]">
               {displayUser ? displayUser.name : 'Profile'}
             </h2>
+            {displayUser?.verified && (
+              <BadgeCheck
+                className="h-4 w-4 shrink-0 text-[#1D9BF0]"
+                aria-label="Verified campus account"
+              />
+            )}
             {displayUser?.isAI && (
               <span className="rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
                 AI
@@ -263,6 +288,12 @@ export default function Profile() {
             <div className="mt-3">
               <div className="flex items-center gap-1.5">
                 <h1 className="text-[20px] font-extrabold text-[#0F1419]">{displayUser.name}</h1>
+                {displayUser.verified && (
+                  <BadgeCheck
+                    className="h-5 w-5 shrink-0 text-[#1D9BF0]"
+                    aria-label="Verified campus account"
+                  />
+                )}
                 {displayUser.isAI && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#1D9BF0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
                     <Sparkles className="h-3 w-3" />
@@ -275,6 +306,37 @@ export default function Profile() {
 
             {displayUser.bio && (
               <p className="mt-3 text-[15px] leading-snug text-[#0F1419]">{displayUser.bio}</p>
+            )}
+
+            {!displayUser.isAI &&
+              [displayUser.flair?.branch, displayUser.flair?.hostel, displayUser.flair?.yearLabel].some(
+                Boolean,
+              ) && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {[
+                    displayUser.flair?.branch,
+                    displayUser.flair?.hostel,
+                    displayUser.flair?.yearLabel,
+                  ]
+                    .filter((item): item is string => Boolean(item?.trim()))
+                    .map((chip) => (
+                      <span
+                        key={chip}
+                        className="rounded-full bg-[#EFF3F4] px-2.5 py-0.5 text-[12px] font-medium text-[#536471]"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                </div>
+              )}
+
+            {isOwner && user?.rollNumber && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[13px] text-[#536471]">
+                <span>
+                  Roll No: <strong className="text-[#0F1419]">{user.rollNumber}</strong>
+                </span>
+                <span className="text-[#8B98A5]">· Only visible to you</span>
+              </div>
             )}
 
             <div className="mt-3 flex flex-wrap items-center gap-4 text-[14px] text-[#536471]">
@@ -415,6 +477,74 @@ export default function Profile() {
                       onChange={(e) => setEditBio(e.target.value)}
                       className="mt-1 w-full resize-none rounded-xl border border-[#CFD9DE] px-3.5 py-2.5 text-[15px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
                     />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label
+                        htmlFor="edit-profile-hostel"
+                        className="block text-[13px] font-semibold text-[#536471]"
+                      >
+                        Hostel
+                      </label>
+                      <select
+                        id="edit-profile-hostel"
+                        value={editHostel}
+                        onChange={(e) => setEditHostel(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+                      >
+                        <option value="">None</option>
+                        {STUDENT_HOSTELS.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="edit-profile-branch"
+                        className="block text-[13px] font-semibold text-[#536471]"
+                      >
+                        Branch
+                      </label>
+                      <select
+                        id="edit-profile-branch"
+                        value={editBranch}
+                        onChange={(e) => setEditBranch(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+                      >
+                        <option value="">None</option>
+                        {STUDENT_BRANCHES.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="edit-profile-year"
+                        className="block text-[13px] font-semibold text-[#536471]"
+                      >
+                        Year
+                      </label>
+                      <select
+                        id="edit-profile-year"
+                        value={editYearLabel}
+                        onChange={(e) => setEditYearLabel(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+                      >
+                        <option value="">None</option>
+                        {STUDENT_YEARS.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   {editError && (

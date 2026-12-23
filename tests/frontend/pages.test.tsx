@@ -20,9 +20,18 @@ function jsonRes(body: unknown, status = 200) {
 }
 
 function setupMockApi() {
-  const users: UserDTO[] = MOCK_USERS.map((u) => ({ ...u }));
+  const users: UserDTO[] = MOCK_USERS.map((u) =>
+    u.handle === 'iitg_dev'
+      ? {
+          ...u,
+          rollNumber: '230101042',
+          flair: { branch: 'CSE', hostel: 'Kapili', yearLabel: '3rd Year' },
+        }
+      : { ...u },
+  );
   const posts: PostDTO[] = MOCK_POSTS.map((p) => ({
     ...p,
+    channel: p.channel ?? 'general',
     author: p.author ? { ...p.author } : null,
     repostOf: p.repostOf ? { ...p.repostOf } : null,
   }));
@@ -38,6 +47,28 @@ function setupMockApi() {
     const viewer = users.find((u) => u.id === viewerId) ?? null;
     const body = init?.body && typeof init.body === 'string' ? JSON.parse(init.body) : {};
 
+    if (path.startsWith('/api/auth/roll/') && method === 'GET') {
+      const roll = decodeURIComponent(path.replace('/api/auth/roll/', '')).toUpperCase();
+      if (roll === '230101042') {
+        return jsonRes({
+          rollNumber: roll,
+          name: 'Rohan Sharma',
+          hostel: 'Kapili',
+          branch: 'CSE',
+          yearLabel: '3rd Year',
+          matched: true,
+        });
+      }
+      return jsonRes({
+        rollNumber: roll,
+        name: `Student ${roll.slice(-3)}`,
+        hostel: 'Lohit',
+        branch: 'ECE',
+        yearLabel: '2nd Year',
+        matched: false,
+      });
+    }
+
     if (path === '/api/auth/login' && method === 'POST') {
       const ident = String(body.username ?? '').trim().toLowerCase().replace(/^@/, '');
       const matched = users.find(
@@ -50,12 +81,18 @@ function setupMockApi() {
     }
 
     if (path === '/api/auth/signup' && method === 'POST') {
+      const roll = String(body.rollNumber ?? '').toUpperCase();
       const created: UserDTO = {
         id: `user-${users.length + 1}`,
         username: String(body.username).toLowerCase(),
         handle: String(body.username).toLowerCase(),
-        name: String(body.username),
+        name: roll === '230101042' ? 'Rohan Sharma' : String(body.username),
         bio: '',
+        rollNumber: roll,
+        flair:
+          roll === '230101042'
+            ? { hostel: 'Kapili', branch: 'CSE', yearLabel: '3rd Year' }
+            : { hostel: 'Lohit', branch: 'ECE', yearLabel: '2nd Year' },
         onboarded: false,
         isAI: false,
         followersCount: 0,
@@ -80,6 +117,11 @@ function setupMockApi() {
       viewer.name = body.name;
       viewer.handle = body.handle;
       viewer.bio = body.bio ?? '';
+      viewer.flair = {
+        hostel: body.hostel || undefined,
+        branch: body.branch || undefined,
+        yearLabel: body.yearLabel || undefined,
+      };
       viewer.onboarded = true;
       return jsonRes({ user: { ...viewer } });
     }
@@ -96,6 +138,14 @@ function setupMockApi() {
       if (!viewer) return jsonRes({ error: { code: 'UNAUTHORIZED', message: 'Unauthorized' } }, 401);
       if (body.name !== undefined) viewer.name = body.name;
       if (body.bio !== undefined) viewer.bio = body.bio;
+      if (body.hostel !== undefined || body.branch !== undefined || body.yearLabel !== undefined) {
+        viewer.flair = {
+          ...(viewer.flair ?? {}),
+          ...(body.hostel !== undefined ? { hostel: body.hostel || undefined } : {}),
+          ...(body.branch !== undefined ? { branch: body.branch || undefined } : {}),
+          ...(body.yearLabel !== undefined ? { yearLabel: body.yearLabel || undefined } : {}),
+        };
+      }
       return jsonRes({ user: { ...viewer } });
     }
 
@@ -120,7 +170,11 @@ function setupMockApi() {
         if (p.author?.handle.toLowerCase() !== handle) return false;
         return tab === 'posts' ? p.parentPostId === null : p.parentPostId !== null;
       });
-      return jsonRes({ user: target, posts: tabPosts });
+      const publicTarget = { ...target };
+      if (!viewer || viewer.id !== target.id) {
+        delete publicTarget.rollNumber;
+      }
+      return jsonRes({ user: publicTarget, posts: tabPosts });
     }
 
     if (path === '/api/posts/feed' && method === 'GET') {
@@ -129,8 +183,13 @@ function setupMockApi() {
         return jsonRes({ posts: [], nextCursor: null, newCount: 0 });
       }
       const tab = url.searchParams.get('tab') ?? 'foryou';
+      const channel = url.searchParams.get('channel') ?? 'all';
       const rootPosts = posts.filter(
-        (p) => p.parentPostId === null && !p.deleted && p.aiStatus !== 'failed',
+        (p) =>
+          p.parentPostId === null &&
+          !p.deleted &&
+          p.aiStatus !== 'failed' &&
+          (channel === 'all' || (p.channel ?? 'general') === channel),
       );
       const filtered =
         tab === 'following'
@@ -153,6 +212,7 @@ function setupMockApi() {
         parentPostId: null,
         rootPostId: null,
         repostOf: quoted,
+        channel: body.channel ?? 'general',
         hashtags: [],
         mentions: [],
         likesCount: 0,
@@ -219,10 +279,11 @@ function setupMockApi() {
     if (path === '/api/search' && method === 'GET') {
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
       const type = url.searchParams.get('type') ?? 'all';
+      const channel = url.searchParams.get('channel') ?? 'all';
       const qTag = q.startsWith('#') ? q.slice(1) : q;
       return jsonRes({
         users:
-          type === 'posts'
+          type === 'posts' || !q
             ? []
             : users.filter(
                 (u) => u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
@@ -234,7 +295,8 @@ function setupMockApi() {
                 (p) =>
                   !p.deleted &&
                   p.aiStatus !== 'failed' &&
-                  (p.content.toLowerCase().includes(q) || p.hashtags.includes(qTag)),
+                  (channel === 'all' || (p.channel ?? 'general') === channel) &&
+                  (!q || p.content.toLowerCase().includes(q) || p.hashtags.includes(qTag)),
               ),
       });
     }
@@ -336,7 +398,11 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('tab', { name: /sign up/i }));
-    fireEvent.change(screen.getByPlaceholderText(/username/i), {
+    fireEvent.click(screen.getByRole('button', { name: '230101042' }));
+    expect(await screen.findByText('Rohan Sharma')).toBeTruthy();
+    expect(screen.getByText('Directory match')).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/user id/i), {
       target: { value: 'fresh_coder' },
     });
     fireEvent.change(screen.getByPlaceholderText(/password/i), {
@@ -350,6 +416,8 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe('/onboarding');
     });
+    expect(screen.getByText('230101042')).toBeTruthy();
+    expect(screen.getByText(/only visible to you/i)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/display name/i), {
       target: { value: 'Fresh Coder' },
@@ -378,8 +446,8 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     });
   });
 
-  it('switches Home tabs (For You / Following) and submits a Quote post via modal', async () => {
-    setupMockApi();
+  it('switches Home tabs (For You / Following), filters by channel, and submits a Quote post via modal', async () => {
+    const fetchSpy = setupMockApi();
     signInDemoAt('/home');
     const main = await screen.findByRole('main');
 
@@ -387,9 +455,20 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
       expect(within(main).getAllByRole('button', { name: /repost \(/i }).length).toBeGreaterThan(0);
     });
 
+    const channelGroup = within(main).getByRole('group', { name: /filter feed by channel/i });
+    fireEvent.click(within(channelGroup).getByRole('button', { name: /^academics$/i }));
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(([url]) =>
+          (typeof url === 'string' ? url : url.toString()).includes('channel=academics'),
+        ),
+      ).toBe(true);
+    });
+    fireEvent.click(within(channelGroup).getByRole('button', { name: /^all$/i }));
+
     const followingTab = within(main).getByRole('button', { name: /^following$/i });
     fireEvent.click(followingTab);
-    expect(await within(main).findByText(/inter-hostel hackathon/i)).toBeTruthy();
+    expect(await within(main).findByText(/monsoon 2026 grades/i)).toBeTruthy();
 
     const forYouTab = within(main).getByRole('button', { name: /^for you$/i });
     fireEvent.click(forYouTab);
@@ -446,17 +525,30 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     ).toBe(true);
   });
 
-  it('filters Explore search across All / Users / Posts and responds to clickable #hashtags', async () => {
-    setupMockApi();
+  it('filters Explore search across All / Users / Posts, browses channels with blank query, and responds to clickable #hashtags', async () => {
+    const fetchSpy = setupMockApi();
     signInDemoAt('/explore');
 
-    expect(await screen.findByText(/today’s news/i)).toBeTruthy();
+    expect(await screen.findByText(/campus notices/i)).toBeTruthy();
+    expect(screen.getByText(/campus trending/i)).toBeTruthy();
 
-    const redisTrendBtn = await screen.findByRole('button', { name: /#redis/i });
-    fireEvent.click(redisTrendBtn);
+    const channelGroup = screen.getByRole('group', { name: /filter search by channel/i });
+    fireEvent.click(within(channelGroup).getByRole('button', { name: /^academics$/i }));
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(([url]) => {
+          const u = typeof url === 'string' ? url : url.toString();
+          return u.includes('/api/search?') && u.includes('channel=academics') && !u.includes('q=');
+        }),
+      ).toBe(true);
+    });
+    fireEvent.click(within(channelGroup).getByRole('button', { name: /^all$/i }));
+
+    const winterTrendBtn = await screen.findByRole('button', { name: /#winter2027/i });
+    fireEvent.click(winterTrendBtn);
 
     await waitFor(() => {
-      expect(screen.getAllByText(/immutable/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/academic erp/i).length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByRole('button', { name: /^users$/i }));
@@ -465,7 +557,7 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
 
     expect(
       await screen.findByText(
-        'Deterministic multi-LLM auto-router across Gemini, Groq, and OpenRouter with branch-aware thread memory.',
+        'Auto-routing AI on IITG Threads. Tag @grok to route across Gemini, Groq & OpenRouter.',
       ),
     ).toBeTruthy();
   });
@@ -507,20 +599,29 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
     const main = await screen.findByRole('main');
 
     await waitFor(() => {
-      expect(within(main).getAllByText('Aarav Mehta').length).toBeGreaterThan(0);
+      expect(within(main).getAllByText('Aarav Sharma').length).toBeGreaterThan(0);
     });
+    expect(within(main).getByText('230101042')).toBeTruthy();
+    expect(within(main).getByText(/only visible to you/i)).toBeTruthy();
+    expect(within(main).getAllByText('CSE').length).toBeGreaterThan(0);
+    expect(within(main).getAllByText('Kapili').length).toBeGreaterThan(0);
+    expect(within(main).getAllByText('3rd Year').length).toBeGreaterThan(0);
 
     fireEvent.click(within(main).getByRole('button', { name: /edit profile/i }));
 
+    expect(screen.getByLabelText(/^hostel$/i)).toBeTruthy();
+    expect(screen.getByLabelText(/^branch$/i)).toBeTruthy();
+    expect(screen.getByLabelText(/^year$/i)).toBeTruthy();
+
     const nameInput = screen.getByLabelText(/^name$/i);
-    fireEvent.change(nameInput, { target: { value: 'Aarav M.' } });
+    fireEvent.change(nameInput, { target: { value: 'Aarav S.' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     });
-    expect((await within(main).findAllByText('Aarav M.')).length).toBeGreaterThan(0);
+    expect((await within(main).findAllByText('Aarav S.')).length).toBeGreaterThan(0);
 
     fireEvent.click(within(main).getByRole('button', { name: /^replies$/i }));
-    expect(await within(main).findByText(/good catch\. what ttl works best/i)).toBeTruthy();
+    expect(await within(main).findByText(/auth errors too/i)).toBeTruthy();
 
     fireEvent.click(within(main).getByRole('button', { name: /^likes$/i }));
     await waitFor(() => {
@@ -529,10 +630,19 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
 
     unmount();
 
+    const { unmount: unmountPulse } = signInDemoAt('/profile/campus_pulse');
+    const pulseMain = await screen.findByRole('main');
+    expect((await within(pulseMain).findAllByText('Campus Pulse')).length).toBeGreaterThan(0);
+    expect(within(pulseMain).getAllByLabelText('Verified campus account').length).toBeGreaterThan(0);
+    expect(within(pulseMain).queryByText(/only visible to you/i)).toBeNull();
+
+    unmountPulse();
+
     signInDemoAt('/profile/grok');
     const grokMain = await screen.findByRole('main');
     expect((await within(grokMain).findAllByText('Grok')).length).toBeGreaterThan(0);
-    expect(await within(grokMain).findByText(/deterministic multi-llm auto-router/i)).toBeTruthy();
+    expect(await within(grokMain).findByText(/auto-routing ai on iitg threads/i)).toBeTruthy();
+    expect(within(grokMain).queryByText(/only visible to you/i)).toBeNull();
     // AI profiles default to Replies tab rather than an empty Posts tab
     expect(await within(grokMain).findByText(/single-probe lock key/i)).toBeTruthy();
     expect(within(grokMain).queryByText(/no posts yet/i)).toBeNull();

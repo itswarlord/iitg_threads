@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
-import { onboardingSchema } from '@shared';
+import {
+  STUDENT_BRANCHES,
+  STUDENT_HOSTELS,
+  STUDENT_YEARS,
+  onboardingSchema,
+} from '@shared';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { useToast } from '../components/common/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -14,6 +19,9 @@ export default function Onboarding() {
   const [name, setName] = useState(user?.name ?? '');
   const [handle, setHandle] = useState(user?.handle ?? '');
   const [bio, setBio] = useState(user?.bio ?? '');
+  const [hostel, setHostel] = useState(user?.flair?.hostel ?? '');
+  const [branch, setBranch] = useState(user?.flair?.branch ?? '');
+  const [yearLabel, setYearLabel] = useState(user?.flair?.yearLabel ?? '');
   const [selectedFollows, setSelectedFollows] = useState<string[]>([]);
   const [preselected, setPreselected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,10 +30,17 @@ export default function Onboarding() {
   const suggestedAccounts = suggestions.filter((candidate) => candidate.id !== user?.id).slice(0, 6);
 
   useEffect(() => {
+    document.title = 'Set up profile / IITG Threads';
+  }, []);
+
+  useEffect(() => {
     if (preselected || suggestedAccounts.length === 0) return;
-    const grokAccount = suggestedAccounts.find((candidate) => candidate.handle === 'grok');
-    if (grokAccount) {
-      setSelectedFollows([grokAccount.id]);
+    const defaultHandles = new Set(['grok', 'campus_pulse', 'swc_iitg']);
+    const defaults = suggestedAccounts
+      .filter((candidate) => defaultHandles.has(candidate.handle.toLowerCase()))
+      .map((candidate) => candidate.id);
+    if (defaults.length > 0) {
+      setSelectedFollows(defaults);
     }
     setPreselected(true);
   }, [preselected, suggestedAccounts]);
@@ -45,6 +60,9 @@ export default function Onboarding() {
       handle: handle.replace(/^@/, ''),
       bio,
       followUserIds: selectedFollows,
+      hostel,
+      branch,
+      yearLabel,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Please check your profile details');
@@ -86,6 +104,16 @@ export default function Onboarding() {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {user?.rollNumber && (
+            <div className="flex items-center justify-between rounded-xl border border-[#EFF3F4] bg-[#F7F9F9] px-3.5 py-2.5">
+              <div>
+                <div className="text-[12px] font-semibold text-[#536471]">Roll Number</div>
+                <div className="text-[15px] font-bold text-[#0F1419]">{user.rollNumber}</div>
+              </div>
+              <span className="text-[12px] text-[#536471]">Only visible to you</span>
+            </div>
+          )}
+
           <div>
             <label htmlFor="onboarding-name" className="block text-[13px] font-semibold text-[#536471]">
               Display name
@@ -137,6 +165,65 @@ export default function Onboarding() {
               placeholder="What are you building or following?"
               className="mt-1 w-full resize-none rounded-xl border border-[#CFD9DE] px-3.5 py-2.5 text-[15px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
             />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="onboarding-hostel" className="block text-[13px] font-semibold text-[#536471]">
+                Hostel
+              </label>
+              <select
+                id="onboarding-hostel"
+                value={hostel}
+                onChange={(e) => setHostel(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2.5 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+              >
+                <option value="">Select…</option>
+                {STUDENT_HOSTELS.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="onboarding-branch" className="block text-[13px] font-semibold text-[#536471]">
+                Branch
+              </label>
+              <select
+                id="onboarding-branch"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2.5 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+              >
+                <option value="">Select…</option>
+                {STUDENT_BRANCHES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="onboarding-year" className="block text-[13px] font-semibold text-[#536471]">
+                Year
+              </label>
+              <select
+                id="onboarding-year"
+                value={yearLabel}
+                onChange={(e) => setYearLabel(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#CFD9DE] bg-white px-3 py-2.5 text-[14px] text-[#0F1419] focus:border-[#1D9BF0] focus:outline-none"
+              >
+                <option value="">Select…</option>
+                {STUDENT_YEARS.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
