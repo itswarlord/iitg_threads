@@ -669,7 +669,6 @@ export async function getForYouFeed(
   }
 
   if (trimmedCursor?.startsWith('snap:')) {
-    // Graceful fallback if Redis went offline mid-scroll without a cache adapter
     const { offset } = parseSnapshotCursor(trimmedCursor);
     const refTimeMs = Date.now();
     const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS, undefined, channel);
@@ -883,7 +882,6 @@ export async function deletePostWithTombstone(
     throw new AppError(404, 'NOT_FOUND', 'Post not found');
   }
 
-  // aiStatus === 'failed' children never block parent deletion or trigger tombstones
   await purgeFailedChildren(post._id);
 
   if (await hasBlockingReferences(post._id)) {

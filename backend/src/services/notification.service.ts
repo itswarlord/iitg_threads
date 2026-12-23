@@ -44,7 +44,7 @@ export async function createNotification(input: CreateNotificationInput): Promis
 
   try {
     if (TOGGLE_NOTIFICATION_TYPES.has(type)) {
-      // timestamps: { createdAt: false } prevents Mongoose from moving createdAt to $setOnInsert.
+      // Let $set update createdAt on upsert.
       await NotificationModel.findOneAndUpdate(
         { recipient: recipientId, actor: actorId, type, post: postId },
         { $set: { read: false, createdAt: new Date() } },

@@ -118,7 +118,6 @@ export async function getPostContextScan(
       userContext,
     });
 
-    // Enforce owner-only userContextPreview: strip if unauthenticated
     if (!viewerId) {
       scan.userContextIncluded = false;
       for (const providerKey of ['groq', 'gemini', 'openrouter'] as const) {

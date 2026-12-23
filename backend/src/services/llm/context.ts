@@ -178,7 +178,7 @@ export function idStr(val: unknown): string | null {
   if (val === null || val === undefined) return null;
   if (typeof val === 'string') return val || null;
   if (typeof val === 'object' && '_id' in (val as Record<string, unknown>)) {
-    // Mongoose ObjectId defines a self-referential `_id` getter (`oid._id === oid`).
+    // ObjectId._id references itself.
     const inner = (val as Record<string, unknown>)._id;
     if (inner !== val) return idStr(inner);
   }
@@ -421,13 +421,11 @@ function renderForBudget(
 ): BuiltContext {
   const budget = AGENT_BUDGETS[targetProvider];
 
-  // 1. Trigger post
   const triggerPrefix = `${formatSpeaker(raw.triggerHandle, raw.triggerFlair)}: `;
   const maxTriggerText = Math.max(20, budget.trigger - triggerPrefix.length);
   const triggerBody = escapeContextDelimiters(truncateText(raw.triggerContent, maxTriggerText));
   const triggerMessage = `${triggerPrefix}${triggerBody}`;
 
-  // 2. Root + Quote share rootQuote budget
   let rootPost = raw.rootPost ? { ...raw.rootPost } : null;
   let quotedPost = raw.quotedPost ? { ...raw.quotedPost } : null;
 
@@ -456,7 +454,6 @@ function renderForBudget(
         34
       : 0);
 
-  // 3. Siblings capped by provider limit & sibling char budget
   const siblings: Array<{ id?: string | null; handle: string; content: string; flair?: string }> = [];
   let siblingUsed = 0;
   for (const sib of raw.siblings.slice(0, budget.siblingLimit)) {
@@ -473,7 +470,6 @@ function renderForBudget(
     siblingUsed += lineCost;
   }
 
-  // 4. Tier 2 summary
   let checkpoint = raw.checkpoint
     ? {
         ...raw.checkpoint,
@@ -482,14 +478,12 @@ function renderForBudget(
     : null;
   const tier2Used = checkpoint ? checkpoint.summary.length + 48 : 0;
 
-  // 4b. User context snippet (optional, dropped first on tight overflow)
   const rawUserText = raw.userContext?.text?.trim() ?? '';
   const maxUserContextChars = Math.max(0, budget.userContext - 31);
   let userContextText =
     rawUserText && maxUserContextChars > 0 ? truncateText(rawUserText, maxUserContextChars) : '';
   const userContextUsed = userContextText ? userContextText.length + 31 : 0;
 
-  // 5. Downward unused spill into Tier 1 (keeping turn caps intact)
   const unusedSpill = Math.max(
     0,
     budget.rootQuote -
@@ -506,7 +500,6 @@ function renderForBudget(
     ),
   );
 
-  // 6. Tier 1 window backwards with 60%/75% anti-hog trim
   const candidates = raw.tier1Candidates.slice(-budget.maxTurns);
   const selectedReversed: RawContextTurn[] = [];
   let tier1Chars = 0;
@@ -535,7 +528,6 @@ function renderForBudget(
 
   const tier1Selected = selectedReversed.reverse();
 
-  // 7. Single-provider exception for trailing (human, targetProvider AI) pairs
   const nativePairs: Array<{ user: RawContextTurn; assistant: RawContextTurn }> = [];
   let splitIdx = tier1Selected.length;
   while (splitIdx >= 2) {
@@ -559,7 +551,6 @@ function renderForBudget(
   const formatBranchLine = (t: RawContextTurn) =>
     `${formatSpeaker(t.authorHandle, t.authorFlair)}: ${escapeContextDelimiters(t.content)}`;
 
-  // Final total-budget guard (accounts for XML wrapper tags)
   const buildMessages = (preambleText: string): LLMMessage[] => {
     const msgs: LLMMessage[] = [];
     if (preambleText.trim().length > 0) {
@@ -601,7 +592,6 @@ function renderForBudget(
 
   recompute();
 
-  // Shrink inner text (never slice closing XML wrapper tags); drop the section only if tags alone overflow
   const shrinkOrDrop = (
     getText: () => string,
     setText: (next: string) => void,
@@ -620,7 +610,6 @@ function renderForBudget(
     }
   };
 
-  // Drop-first overflow: shrink or drop userContext FIRST before dropping thread history/siblings/root/checkpoint
   if (contextChars > budget.total && userContextText) {
     shrinkOrDrop(
       () => userContextText,
@@ -633,7 +622,6 @@ function renderForBudget(
     );
   }
 
-  // Drop oldest branch turns / siblings / native pairs if wrapper overhead exceeded total budget
   while (contextChars > budget.total && branchTurns.length > 1) {
     branchTurns.shift();
     recompute();
@@ -798,7 +786,6 @@ async function collectRawContext(
     ));
   }
 
-  // Locate nearest checkpoint along the branch (walking newest -> oldest)
   let checkpoint: {
     postId?: string | null;
     summary: string;
@@ -841,7 +828,6 @@ async function collectRawContext(
     }
   }
 
-  // Tier 1 candidates: turns after checkpoint, excluding root (root is pinned separately)
   const tier1Candidates: RawContextTurn[] = [];
   if (missingParent && !checkpoint) {
     tier1Candidates.push({
@@ -862,7 +848,6 @@ async function collectRawContext(
     tier1Candidates.push(toRawTurn(node));
   }
 
-  // Depth-1 quote (triggerPost.repostOf first, else rootNode.repostOf; never recurse)
   let quotedPost: { id?: string | null; handle: string; content: string; flair?: string } | null = null;
   let quotedPostId: string | null = null;
   const quoteRef = input.triggerPost.repostOf ?? rootNode?.repostOf ?? null;
@@ -888,7 +873,6 @@ async function collectRawContext(
     }
   }
 
-  // Always-peek top siblings (1 bounded query on parentId + backfill from rootId)
   const siblings: Array<{ id?: string | null; handle: string; content: string; flair?: string }> = [];
   const allSiblingIds: string[] = [];
   const maxSiblingsToCollect = 3;

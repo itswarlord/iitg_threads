@@ -210,7 +210,6 @@ export function decideRoute(input: RouteInput): RoutingDecisionDTO {
   const scores = scorePrompt(cleaned, input.threadTurns);
   const tieProvider: ProviderId = cleaned.length <= 100 ? 'groq' : 'gemini';
 
-  // Direct provider tags bypass @grok scoring and never substitute an unconfigured provider
   if (input.triggerTag !== 'grok') {
     const requested = input.triggerTag;
     const isConfigured = configured.has(requested);

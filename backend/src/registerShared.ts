@@ -1,7 +1,7 @@
 import Module from 'node:module';
 import path from 'node:path';
 
-// Compiled dist/*.js keeps require('@shared'); redirect it to shared/dist/index.js under plain Node.
+// Redirect @shared to shared/dist in plain Node.
 if (path.extname(__filename) === '.js') {
   const sharedEntry = path.resolve(__dirname, '../../shared/dist/index.js');
   const mod = Module as unknown as {

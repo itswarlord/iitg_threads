@@ -241,7 +241,6 @@ const FOLLOW_PAIRS: Array<[string, string[]]> = [
 ];
 
 const SEED_POSTS: SeedPostDef[] = [
-  // Official IITG campus boards & clubs (anonymized public notices, Dec 2026)
   {
     seedKey: 'seed-acad-01',
     authorHandle: 'acad_office',
@@ -362,7 +361,6 @@ const SEED_POSTS: SeedPostDef[] = [
     views: 512,
   },
 
-  // Student dorm life, hostel banter, quote repost & Lost & Found
   {
     seedKey: 'seed-dorm-01',
     authorHandle: 'iitg_dev',
@@ -463,7 +461,6 @@ const SEED_POSTS: SeedPostDef[] = [
     views: 258,
   },
 
-  // Direct @openrouter creative reply
   {
     seedKey: 'seed-ai-01',
     authorHandle: 'priya_ece',
@@ -507,7 +504,6 @@ const SEED_POSTS: SeedPostDef[] = [
     },
   },
 
-  // Direct @gemini coding reply
   {
     seedKey: 'seed-ai-02',
     authorHandle: 'coding_club',
@@ -552,7 +548,6 @@ const SEED_POSTS: SeedPostDef[] = [
     },
   },
 
-  // Parallel @grok vs @groq comparison
   {
     seedKey: 'seed-ai-03',
     authorHandle: 'rohan_dsai',
@@ -628,7 +623,6 @@ const SEED_POSTS: SeedPostDef[] = [
     },
   },
 
-  // Deep 10-post (depth 0–9) branch with pre-seeded contextCheckpoint at depth 5
   {
     seedKey: 'seed-deep-00',
     authorHandle: 'swc_iitg',
@@ -845,7 +839,6 @@ export async function runSeed(): Promise<void> {
           ...(def.aiTag ? { aiTag: def.aiTag } : {}),
           ...flairSet,
         },
-        // Never set rollNumber on seeded accounts so sample Sign Up rolls stay unregistered.
         $setOnInsert: {
           passwordHash: def.isAI ? aiPasswordHash : humanPasswordHash,
           followers: [],
@@ -987,7 +980,6 @@ export async function runSeed(): Promise<void> {
       }
     }
 
-    // Remove only retired generic seed accounts and stale seed-* posts (never user-created data)
     const activeSeedKeys = SEED_POSTS.map((p) => p.seedKey);
     const [retiredUsers, retiredPosts] = await Promise.all([
       UserModel.find({ handle: { $in: RETIRED_SEED_HANDLES } }, { _id: 1 }).lean(),
@@ -1026,7 +1018,6 @@ export async function runSeed(): Promise<void> {
       ]);
     }
 
-    // Recompute exact repliesCount for all seeded posts
     const seededIds = Array.from(postMap.values());
     const childCounts = await PostModel.aggregate<{ _id: Types.ObjectId; count: number }>([
       {
@@ -1051,7 +1042,6 @@ export async function runSeed(): Promise<void> {
       ),
     );
 
-    // Seed sample notifications idempotently
     const iitgId = userMap.get('iitg_dev');
     const swcId = userMap.get('swc_iitg');
     const priyaId = userMap.get('priya_ece');
@@ -1084,7 +1074,6 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    // Seed rich 3-tier User Context MRI data idempotently for @iitg_dev
     if (iitgId) {
       const iitgIdStr = String(iitgId);
       const codingClubId = userMap.get('coding_club');

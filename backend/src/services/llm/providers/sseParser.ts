@@ -11,9 +11,6 @@ import {
 
 export type FetchFn = typeof fetch;
 
-/**
- * Parses an SSE ReadableStream<Uint8Array> and invokes onData for each non-[DONE] payload.
- */
 export async function parseSSEStream(
   body: ReadableStream<Uint8Array>,
   onData: (payload: string) => void,
@@ -132,10 +129,6 @@ export async function readErrorDetail(res: Response): Promise<string> {
   }
 }
 
-/**
- * Runs a provider call with AbortController timeout, non-streaming fallback before first chunk,
- * and 1 jittered backoff retry on transient errors (429 / 5xx / timeout / network).
- */
 export async function executeProviderWithFallback(params: {
   provider: ProviderId;
   timeoutMs?: number;
@@ -230,9 +223,6 @@ interface OpenAICompatChunk {
   };
 }
 
-/**
- * Shared OpenAI-compatible Chat Completions transport for Groq and OpenRouter.
- */
 export async function runOpenAICompatStream(params: {
   provider: ProviderId;
   endpoint: string;

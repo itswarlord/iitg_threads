@@ -6,9 +6,6 @@ export interface RetryOptions {
   sleepFn?: (ms: number) => Promise<void>;
 }
 
-/**
- * Computes exponential backoff with +/-25% jitter centered on baseMs * 2^attempt.
- */
 export function computeBackoffDelayMs(attempt: number, baseMs = 500, maxMs = 4000): number {
   const exp = Math.min(maxMs, baseMs * Math.pow(2, attempt));
   const jitterFactor = 0.75 + Math.random() * 0.5;
@@ -22,9 +19,6 @@ export function sleep(ms: number): Promise<void> {
   });
 }
 
-/**
- * Retries an async operation up to maxRetries times using jittered exponential backoff.
- */
 export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions): Promise<T> {
   const maxRetries = options.maxRetries ?? 1;
   const baseMs = options.baseMs ?? 500;

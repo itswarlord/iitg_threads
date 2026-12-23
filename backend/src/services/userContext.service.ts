@@ -83,9 +83,6 @@ export interface UserProfileSignals {
   authorScores: Record<string, number>;
 }
 
-/**
- * 7-day exponential decay: weight * exp((-ln(2) / 7) * max(0, ageDays))
- */
 export function computeDecayedWeight(weight: number, ageDays: number): number {
   return weight * Math.exp((-Math.LN2 / 7) * Math.max(0, ageDays));
 }
@@ -123,7 +120,6 @@ function clampText(text: string, maxChars: number): string {
 }
 
 function sanitizeMarkdownDossier(raw: string): string {
-  // Strip any raw HTML tags while keeping markdown syntax intact
   return raw
     .replace(/<[^>]+>/g, '')
     .trim()
@@ -207,7 +203,7 @@ async function generateGroqDossier(prompt: string): Promise<string> {
       },
       body: JSON.stringify({
         model: env.GROQ_MODEL_FAST,
-        // Higher cap so reasoning models (e.g. gpt-oss-20b) finish thinking and emit content.
+        // Headroom for reasoning models to emit content.
         max_tokens: 1200,
         temperature: 0.25,
         messages: [
@@ -280,9 +276,6 @@ async function fetchRecentThreadThemes(userId: string): Promise<string[]> {
   }
 }
 
-/**
- * Fire-and-forget signal recorder. Never throws.
- */
 export async function recordUserSignal(input: RecordSignalInput): Promise<void> {
   try {
     if (!input.userId || !mongoose.isValidObjectId(input.userId)) return;
@@ -297,7 +290,6 @@ export async function recordUserSignal(input: RecordSignalInput): Promise<void> 
     }
 
     const weight = SIGNAL_WEIGHTS[input.type] ?? 1;
-    // For ai_prompt, record aiCategory + aiTag ONLY so channel/hashtags aren't double-counted
     const isAIPrompt = input.type === 'ai_prompt';
     const hashtags = isAIPrompt ? [] : normalizeTags(input.hashtags);
     const channel = isAIPrompt ? undefined : input.channel;
@@ -415,7 +407,6 @@ export async function processUserContext(
   }
 
   try {
-    // Explicitly exclude rollNumber — never touch or expose it in context engine
     const user = await UserModel.findById(userId)
       .select('_id handle name bio hostel branch yearLabel following isAI')
       .lean();
@@ -533,7 +524,6 @@ export async function processUserContext(
       }
     }
 
-    // Apply mutedKeys suppression without deleting underlying events
     const topChannels: ScoredItemDTO[] = Array.from(channelMap.entries())
       .filter(([key, val]) => !mutedSet.has(`channel:${key.toLowerCase()}`) && val.score > 0)
       .map(([key, val]) => ({
@@ -581,7 +571,6 @@ export async function processUserContext(
       .sort((a, b) => b.score - a.score)
       .slice(0, 5);
 
-    // Dossier synthesis decision & manual rate-limit check BEFORE mutating graph edges
     const currentDossierMode: DossierMode = (existingProfile?.dossierMode as DossierMode) ?? 'none';
     let profileMarkdown = existingProfile?.profileMarkdown ?? '';
     let dossierMode: DossierMode = currentDossierMode;
@@ -610,7 +599,6 @@ export async function processUserContext(
       }
     }
 
-    // Tier 3 Graph Edges (owner-scoped edgeKey)
     const activeEdgeKeys: string[] = [];
     const bulkOps: Array<Record<string, unknown>> = [];
 
@@ -760,7 +748,7 @@ export async function processUserContext(
           pendingEventsSinceDossier = 0;
           groqSucceeded = true;
         } catch (err) {
-          // Do not trip the live chat circuit breaker from background dossier synthesis.
+          // Keep background failures off live circuit.
           logger.warn('[ERROR]', 'Groq dossier generation failed; preserving existing llm dossier if present', {
             userId,
             error: err instanceof Error ? err.message : String(err),
@@ -768,7 +756,7 @@ export async function processUserContext(
         }
       }
 
-      // Never overwrite an existing 'llm' dossier with 'fallback', but keep fallback dossiers fresh.
+      // Keep existing llm dossier over fallback.
       if (!groqSucceeded && currentDossierMode !== 'llm') {
         profileMarkdown = buildFallbackMarkdown({
           handle: user.handle,
@@ -823,7 +811,6 @@ export async function processUserContext(
 export async function getUserContextSnippet(userId: string): Promise<UserContextSnippetDTO | null> {
   if (!userId || !mongoose.isValidObjectId(userId)) return null;
 
-  // Explicitly exclude rollNumber
   const [user, profile] = await Promise.all([
     UserModel.findById(userId).select('bio hostel branch yearLabel isAI').lean(),
     UserContextProfileModel.findOne({ userId }).lean(),
@@ -949,7 +936,6 @@ export async function getUserContextMRI(
       try {
         tier1Events.push(JSON.parse(raw) as UserSignalDTO);
       } catch {
-        // Skip malformed entry
       }
     }
   } else {

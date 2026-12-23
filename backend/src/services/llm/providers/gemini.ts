@@ -29,9 +29,6 @@ const THINKING_BUDGET_MAP: Record<GeminiThinkingLevel, number> = {
   off: 0,
 };
 
-/**
- * Adapts GEMINI_THINKING_LEVEL to the target Gemini model family without causing 400 errors.
- */
 export function buildGeminiThinkingConfig(
   model: string,
   level: GeminiThinkingLevel,

@@ -24,7 +24,7 @@ export const CACHE_TTLS = {
   GROK_TELEMETRY_SEC: 15,
   CIRCUIT_OPEN_SEC: 60,
   CIRCUIT_RECOVER_SEC: 180,
-  // Must exceed AI_TIMEOUT_MS (+ retry/fallback overhead) so a live probe cannot expire mid-flight
+  // Exceed live probe timeout/retry window.
   CIRCUIT_PROBE_SEC: Math.max(30, Math.ceil((env.AI_TIMEOUT_MS * 2 + 2000) / 1000)),
   CIRCUIT_FAIL_WINDOW_SEC: 30,
   CIRCUIT_FAIL_THRESHOLD: 2,
@@ -111,11 +111,6 @@ function circuitKeys(provider: ProviderId) {
   };
 }
 
-/**
- * Quote-aware standalone prompt cache key builder.
- * Strips the trigger @tag, normalizes whitespace/case, rejects short (<12 chars AND <3 words)
- * and deictic prompts without a quoted post (repostOfId), and hashes norm + quoteId.
- */
 export function buildAICacheKey(
   tag: AITag,
   modelVersion: string,
@@ -239,7 +234,6 @@ export function createCacheService(provider: CacheClientProvider) {
     }, false);
   };
 
-  // --- For You Snapshot Feed ---
   const forYouLatestKey = (channel?: PostChannel | 'all'): string =>
     !channel || channel === 'all' ? 'feed:foryou:latest' : `feed:foryou:${channel}:latest`;
 
@@ -335,7 +329,6 @@ export function createCacheService(provider: CacheClientProvider) {
     }, false);
   };
 
-  // Only clears latest pointer(s) so active snap:<id>:<offset> paginators remain immutable
   const invalidateForYouLatest = async (channel?: PostChannel): Promise<void> => {
     const keys = channel
       ? Array.from(new Set(['feed:foryou:latest', forYouLatestKey(channel)]))
@@ -349,7 +342,6 @@ export function createCacheService(provider: CacheClientProvider) {
     ]);
   };
 
-  // --- Trends & News ---
   const getCachedTrends = async (): Promise<CachedTrendsPayload | null> =>
     getJson<CachedTrendsPayload>('trends:top');
 
@@ -359,7 +351,6 @@ export function createCacheService(provider: CacheClientProvider) {
 
   const invalidateTrends = async (): Promise<void> => delKey('trends:top', 'trends:top');
 
-  // --- User Profile (viewer-independent UserDTO without isFollowing) ---
   const getCachedProfile = async (handle: string): Promise<UserDTO | null> => {
     const clean = normalizeHandle(handle);
     if (!clean) return null;
@@ -379,7 +370,6 @@ export function createCacheService(provider: CacheClientProvider) {
     await delKey(`profile:${clean}`, `profile:${clean}`);
   };
 
-  // --- Grok Telemetry ---
   const getCachedGrokTelemetry = async (): Promise<GrokTelemetryDTO | null> =>
     getJson<GrokTelemetryDTO>('grok:telemetry');
 
@@ -390,7 +380,6 @@ export function createCacheService(provider: CacheClientProvider) {
   const invalidateGrokTelemetry = async (): Promise<void> =>
     delKey('grok:telemetry', 'grok:telemetry');
 
-  // --- 3-State Circuit Breaker ---
   const readCircuitState = async (
     client: RedisLikeClient,
     p: ProviderId,
@@ -498,7 +487,6 @@ export function createCacheService(provider: CacheClientProvider) {
     }, false);
   };
 
-  // --- Locks & Dedupe ---
   const acquireCheckpointLock = async (
     keyOrParentPostId: string,
     ttlSec: number = CACHE_TTLS.CHECKPOINT_LOCK_SEC,
@@ -555,7 +543,6 @@ export function createCacheService(provider: CacheClientProvider) {
     ttlSec: number = CACHE_TTLS.RETRY_COOLDOWN_SEC,
   ): Promise<boolean> => acquireDedupeLock(`retry:cooldown:${postId}`, ttlSec);
 
-  // --- User Context Sliding Window, Locks & View Dedupe ---
   const userSignalStreamKey = (userId: string): string => `user:ctx:stream:${userId}`;
 
   const pushUserSignal = async (userId: string, eventJson: string): Promise<boolean> =>
@@ -595,7 +582,6 @@ export function createCacheService(provider: CacheClientProvider) {
   const acquireViewSignalDedupe = async (userId: string, postId: string): Promise<boolean> =>
     acquireDedupeLock(`dedupe:view:${userId}:${postId}`, CACHE_TTLS.DEDUPE_VIEW_SEC);
 
-  // --- ZSET Sliding-Window Rate Limiter (atomic via Lua; in-memory fallback when Redis is down) ---
   const checkAndRecordRateLimit = async (
     key: string,
     maxPerMin: number,
@@ -641,7 +627,6 @@ export function createCacheService(provider: CacheClientProvider) {
     }
   };
 
-  // --- Quote-Aware AI Prompt Cache (anti-poisoning) ---
   const getCachedAIReply = async (key: string): Promise<CachedAIReplyValue | null> =>
     getJson<CachedAIReplyValue>(key);
 

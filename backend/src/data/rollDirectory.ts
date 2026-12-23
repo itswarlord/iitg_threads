@@ -11,7 +11,7 @@ export interface RollDirectoryEntry {
   yearLabel: string;
 }
 
-// Synthetic demo directory only — zero real student records.
+// Synthetic demo data only.
 export const SEEDED_ROLL_DIRECTORY: Record<string, RollDirectoryEntry> = {
   '230101042': { name: 'Kabir Mehta', hostel: 'Kapili', branch: 'CSE', yearLabel: '3rd Year' },
   '220102019': { name: 'Ananya Das', hostel: 'Subansiri', branch: 'ECE', yearLabel: '4th Year' },
@@ -31,7 +31,6 @@ export const SEEDED_ROLL_DIRECTORY: Record<string, RollDirectoryEntry> = {
   '250121045': { name: 'Ritika Verma', hostel: 'Siang', branch: 'DS&AI', yearLabel: '1st Year' },
 };
 
-// Seeded demo accounts omit rollNumber, so these samples are guaranteed unregistered.
 export const SAMPLE_SIGNUP_ROLLS = ['230101042', '240121011', '220102019'] as const;
 
 const FIRST_NAMES = [

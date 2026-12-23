@@ -23,9 +23,6 @@ export function isRedisReady(): boolean {
   return ready && Boolean(client?.isReady);
 }
 
-/**
- * Initiates a non-blocking Redis connection. Server boot never waits or crashes if Redis is down.
- */
 export function connectRedis(url = env.REDIS_URL): void {
   if (client || connecting) return;
   connecting = true;
@@ -87,7 +84,6 @@ export async function disconnectRedis(): Promise<void> {
     try {
       await current.disconnect();
     } catch {
-      // Ignore shutdown errors
     }
   }
 }

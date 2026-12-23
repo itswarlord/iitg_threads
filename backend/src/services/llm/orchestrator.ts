@@ -61,9 +61,6 @@ function acquireInMemoryLock(key: string, ttlSec: number): boolean {
   return true;
 }
 
-/**
- * Strips accidental echoed speaker tags such as `[@grok]: ` from model outputs.
- */
 export function stripLeadingSpeakerTag(text: string): string {
   return text.replace(LEADING_SPEAKER_TAG_RE, '').trimStart();
 }
@@ -274,7 +271,7 @@ async function defaultPersistAISuccess(input: {
   let postId: unknown;
 
   if (input.retryOfPostId) {
-    // Atomic aiStatus guard prevents two concurrent retries from double-incrementing repliesCount.
+    // Guard concurrent retry increments.
     const updated = await PostModel.findOneAndUpdate(
       { _id: input.retryOfPostId, aiStatus: 'failed' },
       {
@@ -372,7 +369,7 @@ async function defaultPersistAIFailure(input: {
 
   let postId: unknown;
   if (input.retryOfPostId) {
-    // Atomic aiStatus guard ensures a stale retry never overwrites a succeeded reply.
+    // Guard stale retry overwrites.
     const updated = await PostModel.findOneAndUpdate(
       { _id: input.retryOfPostId, aiStatus: 'failed' },
       { $set: { content: '', aiStatus: 'failed', aiFailure } },
@@ -752,7 +749,6 @@ class Orchestrator {
         return;
       }
 
-      // Direct provider tag that is unconfigured must fail cleanly without substituting
       if (params.tag !== 'grok' && !configured.has(params.tag)) {
         await failWithPost({
           aiUserId: aiUser.id,
@@ -823,7 +819,6 @@ class Orchestrator {
           postId: params.targetPostId,
         });
       } catch {
-        // Fail-open signal recording
       }
 
       let userContext: UserContextSnippetDTO | null = null;
@@ -840,7 +835,6 @@ class Orchestrator {
       const userContextText = userContext?.text?.trim() ?? '';
       const scopeHash = computeScopeHash(params.triggerAuthorId, userContextText);
 
-      // Check quote-aware prompt cache BEFORE user LLM rate limit (standalone root posts only)
       const isStandaloneRoot = parentId === null;
       const modelVersion = buildModelVersionHash(params.tag, adapters);
       const repostOfId = idStr(params.triggerPost.repostOf);
@@ -1133,7 +1127,6 @@ class Orchestrator {
           aiStreamBus.emitDone(params.pendingId, finalPost);
           logger.info('[GROK DONE]', `Completed @${params.tag} via ${provider} in ${latencyMs}ms`);
 
-          // Fire-and-forget B2 checkpoint summarization after response persistence
           const runCheckpoint = deps.maybeCheckpointFn ?? maybeCheckpointSummary;
           void runCheckpoint(
             { parentPostId: params.targetPostId, rootPostId: params.rootPostId },
@@ -1155,7 +1148,7 @@ class Orchestrator {
             immediateOpen: classified.shouldOpenCircuitImmediate,
             countsTowardCircuit: classified.countsTowardCircuit,
           });
-          // Once chunks were emitted to aiStreamBus, switching providers would splice two answers together.
+          // Don't splice two providers mid-stream.
           if (metaEmitted) break;
         }
       }
