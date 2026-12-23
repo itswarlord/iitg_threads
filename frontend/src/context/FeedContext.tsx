@@ -193,7 +193,6 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       setTrends(res.trends);
       setNews(res.news);
     } catch {
-      // Trends are non-blocking
     }
   }, []);
 
@@ -217,7 +216,6 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       const res = await apiRequest<GrokTelemetryDTO>('/api/grok/telemetry');
       setTelemetry(res);
     } catch {
-      // Stage 4 telemetry endpoint may not be mounted yet in Stage 2+3
     }
   }, []);
 
@@ -248,7 +246,6 @@ export function FeedProvider({ children }: { children: ReactNode }) {
     async (tab: 'foryou' | 'following', channel: PostChannel | 'all' = 'all'): Promise<PostDTO[]> => {
       if (!user) return [];
       const seq = ++feedReqSeq.current;
-      // Clear stale posts when switching tabs or channels so the skeleton renders instead.
       if (tab !== feedTabRef.current || channel !== feedChannelRef.current) {
         setFeedIds([]);
         setFeedNextCursor(null);

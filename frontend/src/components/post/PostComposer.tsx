@@ -256,13 +256,11 @@ export function PostComposer({
         setSelectedChannel(initialChannel ?? 'general');
       }
     } catch {
-      // Preserve draft when submission fails; caller handles error toast
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Circular SVG ring math
   const radius = 10;
   const circumference = 2 * Math.PI * radius;
   const progress = Math.min(1, charCount / MAX_CHARS);

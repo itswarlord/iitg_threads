@@ -603,7 +603,6 @@ export const MOCK_POSTS: PostDTO[] = [
     aiMeta: metaCreativeOpenRouter,
     createdAt: hoursAgo(5),
   },
-  // Deep 10-turn thread showcasing context checkpoints, tombstone & Grok X-Ray
   {
     id: 'post-thread-1',
     author: u.swc_iitg,
@@ -888,7 +887,6 @@ export const MOCK_POSTS: PostDTO[] = [
     aiMeta: null,
     createdAt: minsAgo(35),
   },
-  // Additional campus posts across all 6 channels & all 16 authors
   {
     id: 'post-10',
     author: u.sports_board,

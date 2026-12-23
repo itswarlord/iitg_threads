@@ -35,15 +35,10 @@ async function readErrorMessage(res: Response): Promise<string> {
       return payload.error.message;
     }
   } catch {
-    // Ignore non-JSON error bodies
   }
   return res.statusText || `AI stream failed (${res.status})`;
 }
 
-/**
- * Consumes concurrent SSE streams (`GET /api/posts/:pendingId/stream`) via `fetch` + `ReadableStream`.
- * Adds `x-user-id` from storage and aborts cleanly on item removal or unmount without duplicating streams.
- */
 export function useSSE(
   pendingReplies: PendingAIReplyDTO[],
   callbacks?: UseSSECallbacks,

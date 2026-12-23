@@ -57,7 +57,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await apiRequest<{ users: UserDTO[] }>('/api/users/suggestions?limit=6');
       setSuggestions(res.users);
     } catch {
-      // Suggestions are auxiliary; avoid breaking primary auth flows
     }
   }, []);
 

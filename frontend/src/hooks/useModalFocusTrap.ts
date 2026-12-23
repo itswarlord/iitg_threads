@@ -13,7 +13,7 @@ export function useModalFocusTrap(isOpen: boolean, containerRef: RefObject<HTMLE
   const prevFocusedRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
-  // Capture the trigger before child autoFocus runs during React commit.
+  // Save opener before child autoFocus.
   if (isOpen && !wasOpenRef.current) {
     prevFocusedRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;

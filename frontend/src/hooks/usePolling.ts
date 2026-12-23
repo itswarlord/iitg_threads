@@ -17,7 +17,6 @@ export function usePolling({ enabled, intervalMs = 25_000, fetcher }: UsePolling
       const count = await fetcherRef.current();
       setPendingCount(count);
     } catch {
-      // Polling is best-effort; silent fail avoids disrupting timeline reading
     }
   }, [enabled]);
 

@@ -49,7 +49,6 @@ function tokenizePlainSegment(segment: string): TextToken[] {
     const index = match.index ?? 0;
     const raw = match[0];
 
-    // Prevent mid-word matches like email@example.com or foo#bar
     if ((raw.startsWith('@') || raw.startsWith('#')) && index > 0) {
       const prevChar = segment[index - 1];
       if (/[a-zA-Z0-9_]/.test(prevChar)) {

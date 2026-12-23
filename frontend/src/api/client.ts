@@ -30,7 +30,6 @@ export function setStoredUserId(userId: string | null): void {
       window.localStorage.removeItem(USER_ID_STORAGE_KEY);
     }
   } catch {
-    // Ignore storage errors in restricted environments
   }
 }
 
