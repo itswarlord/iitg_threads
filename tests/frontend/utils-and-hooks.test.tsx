@@ -9,8 +9,12 @@ import { useModalFocusTrap } from '../../frontend/src/hooks/useModalFocusTrap';
 import { usePolling } from '../../frontend/src/hooks/usePolling';
 import { useSSE } from '../../frontend/src/hooks/useSSE';
 import {
+  formatAICategoryLabel,
+  formatChannelLabel,
+  formatCheckpointModeLabel,
   formatCount,
   formatFullTimestamp,
+  formatHashtagLabel,
   formatRelativeTime,
   getAvatarColors,
   getInitials,
@@ -104,6 +108,25 @@ describe('frontend/src/utils/format.ts', () => {
 
     expect(getAvatarColors('Grok', true)).toEqual({ bg: '#0F1419', text: '#FFFFFF' });
     expect(getAvatarColors('alice')).toEqual(getAvatarColors('ALICE'));
+  });
+
+  it('formats AI categories, checkpoint modes, channels, and hashtags with proper capitalization', () => {
+    expect(formatAICategoryLabel('quick_qa')).toBe('Quick Q&A');
+    expect(formatAICategoryLabel('coding')).toBe('Coding');
+    expect(formatAICategoryLabel('reasoning')).toBe('Reasoning');
+    expect(formatAICategoryLabel('custom_type')).toBe('custom_type');
+
+    expect(formatCheckpointModeLabel('none')).toBe('None');
+    expect(formatCheckpointModeLabel('llm')).toBe('LLM');
+    expect(formatCheckpointModeLabel('heuristic')).toBe('Heuristic');
+
+    expect(formatChannelLabel('clubs')).toBe('Clubs & Fests');
+    expect(formatChannelLabel('lostfound')).toBe('Lost & Found');
+    expect(formatChannelLabel('study_group')).toBe('Study group');
+
+    expect(formatHashtagLabel('dsa')).toBe('#dsa');
+    expect(formatHashtagLabel('#dsa')).toBe('#dsa');
+    expect(formatHashtagLabel('   ')).toBe('   ');
   });
 });
 

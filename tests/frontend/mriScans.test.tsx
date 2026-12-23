@@ -12,6 +12,7 @@ import type {
 } from '@shared';
 import { USER_ID_STORAGE_KEY } from '../../frontend/src/api/client';
 import { ToastProvider } from '../../frontend/src/components/common/Toast';
+import { GrokXRayPill } from '../../frontend/src/components/post/GrokXRayPill';
 import { PostCard } from '../../frontend/src/components/post/PostCard';
 import { ThreadMRIBar } from '../../frontend/src/components/post/ThreadMRIBar';
 import { AlgorithmMRITab } from '../../frontend/src/components/profile/AlgorithmMRITab';
@@ -602,5 +603,122 @@ describe('Dual MRI Scans & Personalization UI', () => {
 
     await screen.findByText('#dsa');
     expect(screen.getAllByText('For you')).toHaveLength(1);
+  });
+
+  it('renders capitalized GrokXRayPill badges, token breakdown, and ThreadMRIBar un-stick behavior', () => {
+    render(
+      <GrokXRayPill
+        meta={{
+          triggerTag: 'grok',
+          providerUsed: 'groq',
+          modelUsed: 'openai/gpt-oss-20b',
+          category: 'quick_qa',
+          routingReason: 'Quick Q&A routed to Groq',
+          stickinessApplied: false,
+          fallbackUsed: true,
+          fallbackChain: ['gemini'],
+          contextTurns: 1,
+          siblingCount: 0,
+          checkpointMode: 'heuristic',
+          contextChars: 1200,
+          promptTokens: 300,
+          completionTokens: 80,
+          latencyMs: 420,
+          cacheHit: true,
+          userContextApplied: true,
+          userContextChars: 169,
+        }}
+      />,
+    );
+
+    const pillBtn = screen.getByRole('button', { name: /openai\/gpt-oss-20b/i });
+    expect(pillBtn.textContent).toContain('Quick Q&A');
+    expect(pillBtn.textContent).toContain('Cached');
+    expect(pillBtn.textContent).toContain('Fallback');
+    expect(pillBtn.textContent).toContain('Personalized');
+
+    fireEvent.click(pillBtn);
+    expect(screen.getByText('Heuristic')).toBeTruthy();
+    expect(screen.getByText('300 in / 80 out')).toBeTruthy();
+    expect(screen.getByText('1,200 chars')).toBeTruthy();
+    expect(screen.getByText('169 chars')).toBeTruthy();
+    cleanup();
+
+    const scan = makeThreadScan();
+    function MRIHarness() {
+      const [provider, setProvider] = useState<ProviderId>('gemini');
+      return (
+        <ThreadMRIBar
+          scan={scan}
+          selectedProvider={provider}
+          onSelectProvider={setProvider}
+          onClose={() => {}}
+        />
+      );
+    }
+
+    render(<MRIHarness />);
+    const section = screen.getByRole('region', { name: 'Thread Context MRI' });
+    expect(section.className).toContain('sticky');
+    expect(screen.getByText('~413 tokens')).toBeTruthy();
+    expect(screen.getByText('4,350 left')).toBeTruthy();
+    expect(screen.getByText('All 3 fit')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /checkpoint & user context/i }));
+    expect(section.className).toContain('relative');
+    expect(section.className).not.toContain('sticky');
+  });
+
+  it('displays People You Engage With, neighbor names on graph edges, and clean negative signal labels in AlgorithmMRITab', async () => {
+    const mri = makeMRI({
+      tier1: {
+        source: 'redis',
+        windowSize: 30,
+        events: [
+          {
+            id: 'e-unlike',
+            type: 'unlike',
+            weight: -3,
+            channel: 'academics',
+            targetHandle: 'acad_office',
+            hashtags: ['winter2027'],
+            createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          },
+          {
+            id: 'e-ai',
+            type: 'ai_prompt',
+            weight: 4,
+            aiCategory: 'quick_qa',
+            hashtags: [],
+            createdAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+          },
+        ],
+        staticFlair: { branch: 'CSE', hostel: 'Kapili' },
+        bio: 'CSE student',
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(mri), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    render(
+      <ToastProvider>
+        <AlgorithmMRITab userHandle="gotham" />
+      </ToastProvider>,
+    );
+
+    const peopleHeading = await screen.findByText('People You Engage With');
+    expect(within(peopleHeading.parentElement!).getByText('@arjun')).toBeTruthy();
+    expect(screen.getByText('Unliked')).toBeTruthy();
+    expect(screen.getByText('-3')).toBeTruthy();
+    expect(screen.queryByText('+-3')).toBeNull();
+    expect(screen.getByText('Asked AI')).toBeTruthy();
+
+    const svg = screen.getByRole('img', { name: 'User interest graph' });
+    fireEvent.click(svg.querySelectorAll('circle')[2]!);
+    expect(screen.getByText(/Topic · You · 6\.0 · 3 signals/)).toBeTruthy();
   });
 });

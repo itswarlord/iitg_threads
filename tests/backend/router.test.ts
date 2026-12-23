@@ -247,4 +247,72 @@ describe('deterministic @grok router', () => {
     expect(generalAncestor.category).toBe('quick_qa');
     expect(generalAncestor.primaryProvider).toBe('groq');
   });
+
+  it('handles all circuits OPEN and zero configured providers honestly', () => {
+    const allOpen = decideRoute({
+      triggerTag: 'grok',
+      content: '@grok what is DNS?',
+      threadTurns: 0,
+      ancestors: [],
+      openCircuits: new Set(ALL_PROVIDERS),
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(allOpen.fallbackChain).toEqual([]);
+    expect(allOpen.routingReason).toContain('(all configured circuits OPEN)');
+
+    const noneConfigured = decideRoute({
+      triggerTag: 'grok',
+      content: '@grok hello',
+      threadTurns: 0,
+      ancestors: [],
+      configuredProviders: new Set(),
+    });
+    expect(noneConfigured.fallbackChain).toEqual([]);
+    expect(noneConfigured.routingReason).toContain('(no providers configured)');
+  });
+
+  it('never applies stickiness on direct provider tags and caps coding score at 9', () => {
+    const direct = decideRoute({
+      triggerTag: 'gemini',
+      content: '@gemini explain that further',
+      threadTurns: 2,
+      ancestors: [
+        {
+          authorHandle: 'grok',
+          isAI: true,
+          providerUsed: 'openrouter',
+          category: 'creative',
+          content: 'Earlier creative output.',
+        },
+      ],
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(direct.stickinessApplied).toBe(false);
+    expect(direct.primaryProvider).toBe('gemini');
+
+    const heavyCoding = decideRoute({
+      triggerTag: 'grok',
+      content:
+        '@grok fix TypeError TypeError SyntaxError Exception async const function import api docker sql SELECT * FROM users `x`',
+      threadTurns: 0,
+      ancestors: [],
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(heavyCoding.scores.coding).toBe(9);
+    expect(heavyCoding.category).toBe('coding');
+    expect(heavyCoding.primaryProvider).toBe('gemini');
+  });
+
+  it('adds reasoning score when threadTurns >= 3 on a short non-question prompt', () => {
+    const deep = decideRoute({
+      triggerTag: 'grok',
+      content: '@grok compare options',
+      threadTurns: 4,
+      ancestors: [],
+      configuredProviders: new Set(ALL_PROVIDERS),
+    });
+    expect(deep.scores.reasoning).toBe(4);
+    expect(deep.category).toBe('reasoning');
+    expect(deep.primaryProvider).toBe('gemini');
+  });
 });

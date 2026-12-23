@@ -631,4 +631,47 @@ describe('feed.service.ts personalized For You ranking, muted penalties, and 20%
     expect(byId.get('p-strong')!.finalScore).toBeGreaterThan(byId.get('p-weak')!.finalScore);
     expect(byId.get('p-muted-combo')!.finalScore).toBeLessThan(byId.get('p-neutral')!.finalScore);
   });
+
+  it('returns empty array for empty candidates and preserves campus flair even when userContext is null', async () => {
+    expect(
+      rankForYouForUser([], {
+        channelScores: {},
+        hashtagScores: {},
+        authorScores: {},
+        mutedKeys: [],
+      }),
+    ).toEqual([]);
+
+    const rootNode = makeNode({
+      _id: 'r-priya',
+      parentPostId: null,
+      rootPostId: null,
+      author: { handle: 'priya_ece', isAI: false, branch: 'ECE', hostel: 'Subansiri', yearLabel: '4th Year' },
+      content: 'Lost bottle in L2',
+    });
+    const triggerNode = makeNode({
+      _id: 't-aarav',
+      parentPostId: 'r-priya',
+      rootPostId: 'r-priya',
+      author: { handle: 'iitg_dev', isAI: false, branch: 'CSE', hostel: 'Kapili', yearLabel: '3rd Year' },
+      content: 'Found it in my hostel @grok',
+    });
+    const built = await buildContext(
+      {
+        targetPostId: 't-aarav',
+        triggerPost: triggerNode,
+        agentTag: 'grok',
+        targetProvider: 'gemini',
+        ancestors: [rootNode],
+        userContext: null,
+      },
+      { fetchDirectReplies: async () => [] },
+    );
+
+    const joined = built.messages.map((m) => m.content).join('\n');
+    expect(built.userContextApplied).toBe(false);
+    expect(joined).toContain('ECE · Subansiri · 4th Year');
+    expect(joined).toContain('CSE · Kapili · 3rd Year');
+    expect(joined).not.toContain('<user_context>');
+  });
 });

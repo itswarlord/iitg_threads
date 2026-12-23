@@ -131,6 +131,7 @@ import {
   getUserContextMRI,
   getUserContextSnippet,
   processUserContext,
+  recordUserSignal,
   updateUserContextSettings,
 } from '../../backend/src/services/userContext.service';
 
@@ -482,5 +483,56 @@ describe('User Context Engine', () => {
     expect(text.indexOf('Channels:')).toBeLessThan(text.indexOf('Topics:'));
     expect(text.indexOf('Topics:')).toBeLessThan(text.indexOf('Bio:'));
     expect(text.indexOf('Bio:')).toBeLessThan(text.indexOf('Notes:'));
+  });
+
+  it('returns null from getUserContextSnippet when personalizeAI is false or user is AI', async () => {
+    mockState.profileDoc!.personalizeAI = false;
+    expect(await getUserContextSnippet('507f1f77bcf86cd799439011')).toBeNull();
+
+    mockState.profileDoc!.personalizeAI = true;
+    mockState.userDoc!.isAI = true;
+    expect(await getUserContextSnippet('507f1f77bcf86cd799439011')).toBeNull();
+  });
+
+  it('falls back to Mongo and skips malformed Redis entries in getUserContextMRI', async () => {
+    mockState.redisSignals = ['{bad-json', JSON.stringify({ id: 'ev1', type: 'like', weight: 3, hashtags: [], createdAt: new Date().toISOString() })];
+    const fromRedis = await getUserContextMRI('507f1f77bcf86cd799439011', []);
+    expect(fromRedis.tier1.source).toBe('redis');
+    expect(fromRedis.tier1.events).toHaveLength(1);
+
+    mockState.redisSignals = [];
+    const fromMongo = await getUserContextMRI('507f1f77bcf86cd799439011', []);
+    expect(fromMongo.tier1.source).toBe('mongo_fallback');
+    expect(fromMongo.tier1.events.length).toBeGreaterThan(0);
+  });
+
+  it('builds co_occurs_tag edges for multi-tag events and omits muted tags from pairs', async () => {
+    mockState.signalDocs = [
+      {
+        _id: 'co1',
+        type: 'create_post',
+        weight: 5,
+        channel: 'academics',
+        hashtags: ['dsa', 'midsems', 'mutedtag'],
+        createdAt: new Date(),
+      },
+    ];
+    mockState.profileDoc!.mutedKeys = ['tag:mutedtag'];
+    const bulkSpy = vi.mocked(UserGraphEdgeModel.bulkWrite);
+    bulkSpy.mockClear();
+
+    await processUserContext('507f1f77bcf86cd799439011');
+    const ops = bulkSpy.mock.calls[0]?.[0] as Array<{ updateOne: { update: { $set: { edgeType: string; srcKey: string; dstKey: string } } } }>;
+    const coOps = ops.filter((op) => op.updateOne.update.$set.edgeType === 'co_occurs_tag');
+    expect(coOps).toHaveLength(1);
+    expect(coOps[0].updateOne.update.$set.srcKey).toBe('dsa');
+    expect(coOps[0].updateOne.update.$set.dstKey).toBe('midsems');
+  });
+
+  it('never throws from recordUserSignal on invalid userId or missing view postId', async () => {
+    await expect(recordUserSignal({ userId: 'not-an-id', type: 'like' })).resolves.toBeUndefined();
+    await expect(
+      recordUserSignal({ userId: '507f1f77bcf86cd799439011', type: 'view' }),
+    ).resolves.toBeUndefined();
   });
 });

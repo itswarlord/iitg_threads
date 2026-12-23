@@ -17,6 +17,7 @@ function createFakeRedis(initialReady = true) {
   let nowMs = 1_700_000_000_000;
   let failNext = false;
   const strings = new Map<string, StoredEntry>();
+  const lists = new Map<string, { items: string[]; expiresAt: number | null }>();
   const zsets = new Map<string, { entries: Array<{ score: number; value: string }>; expiresAt: number | null }>();
 
   const pruneString = (key: string) => {
@@ -62,6 +63,7 @@ function createFakeRedis(initialReady = true) {
       let removed = 0;
       for (const k of list) {
         if (strings.delete(k)) removed += 1;
+        if (lists.delete(k)) removed += 1;
         if (zsets.delete(k)) removed += 1;
       }
       return removed;
@@ -90,12 +92,47 @@ function createFakeRedis(initialReady = true) {
         s.expiresAt = expiresAt;
         return true;
       }
+      const l = lists.get(key);
+      if (l) {
+        l.expiresAt = expiresAt;
+        return true;
+      }
       const z = zsets.get(key);
       if (z) {
         z.expiresAt = expiresAt;
         return true;
       }
       return false;
+    },
+    async lPush(key, element) {
+      maybeThrow();
+      const entry = lists.get(key);
+      if (entry && entry.expiresAt !== null && entry.expiresAt <= nowMs) {
+        lists.delete(key);
+      }
+      const target = lists.get(key) ?? { items: [], expiresAt: null };
+      const items = Array.isArray(element) ? element : [element];
+      for (const item of items) target.items.unshift(item);
+      lists.set(key, target);
+      return target.items.length;
+    },
+    async lTrim(key, start, stop) {
+      maybeThrow();
+      const entry = lists.get(key);
+      if (entry) {
+        entry.items = entry.items.slice(start, stop + 1);
+      }
+      return 'OK';
+    },
+    async lRange(key, start, stop) {
+      maybeThrow();
+      const entry = lists.get(key);
+      if (!entry) return [];
+      if (entry.expiresAt !== null && entry.expiresAt <= nowMs) {
+        lists.delete(key);
+        return [];
+      }
+      return entry.items.slice(start, stop + 1);
     },
     async eval(_script, options) {
       maybeThrow();
@@ -437,5 +474,101 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
       snapshotId: 'snap-acad',
       ids: ['p1'],
     });
+  });
+
+  it('caps user signal Redis list at 30 newest-first events and returns null when empty', async () => {
+    const fake = createFakeRedis(true);
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    expect(await cache.getUserSignals('u1')).toBeNull();
+    for (let i = 1; i <= 35; i += 1) {
+      await cache.pushUserSignal('u1', JSON.stringify({ id: `ev-${i}` }));
+    }
+
+    const signals = await cache.getUserSignals('u1');
+    expect(signals).toHaveLength(CACHE_TTLS.USER_SIGNAL_WINDOW_MAX);
+    expect(JSON.parse(signals![0]).id).toBe('ev-35');
+    expect(JSON.parse(signals![29]).id).toBe('ev-6');
+
+    fake.advanceSec(CACHE_TTLS.USER_SIGNAL_WINDOW_SEC + 1);
+    expect(await cache.getUserSignals('u1')).toBeNull();
+  });
+
+  it('isolates per-user For You snapshot epochs without invalidating other users', async () => {
+    const fake = createFakeRedis(true);
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    await cache.saveUserForYouSnapshot('u1', { snapshotId: 'u1-s1', ids: ['p1'] }, 'all');
+    await cache.saveUserForYouSnapshot('u2', { snapshotId: 'u2-s1', ids: ['p2'] }, 'all');
+
+    expect(await cache.getUserForYouLatestSnapshotId('u1', 'all')).toBe('u1-s1');
+    expect(await cache.getUserForYouLatestSnapshotId('u2', 'all')).toBe('u2-s1');
+
+    await cache.invalidateUserForYouLatest('u1');
+    expect(await cache.getUserForYouLatestSnapshotId('u1', 'all')).toBeNull();
+    expect(await cache.getUserForYouLatestSnapshotId('u2', 'all')).toBe('u2-s1');
+    expect(await cache.getUserForYouSnapshot('u1', 'u1-s1')).toEqual({
+      snapshotId: 'u1-s1',
+      ids: ['p1'],
+    });
+  });
+
+  it('deduplicates view signals, retry cooldowns, and strips viewer-only isFollowing from cached profiles', async () => {
+    const fake = createFakeRedis(true);
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    expect(await cache.acquireViewSignalDedupe('u1', 'p1')).toBe(true);
+    expect(await cache.acquireViewSignalDedupe('u1', 'p1')).toBe(false);
+    fake.advanceSec(CACHE_TTLS.DEDUPE_VIEW_SEC + 1);
+    expect(await cache.acquireViewSignalDedupe('u1', 'p1')).toBe(true);
+
+    expect(await cache.acquireRetryCooldown('p9', 5)).toBe(true);
+    expect(await cache.acquireRetryCooldown('p9', 5)).toBe(false);
+    fake.advanceSec(6);
+    expect(await cache.acquireRetryCooldown('p9', 5)).toBe(true);
+
+    await cache.setCachedProfile('@IITG_Dev', {
+      id: 'u1',
+      handle: 'iitg_dev',
+      username: 'iitg_dev',
+      name: 'Aarav',
+      bio: '',
+      onboarded: true,
+      isAI: false,
+      followersCount: 10,
+      followingCount: 4,
+      postsCount: 2,
+      isFollowing: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    const cached = await cache.getCachedProfile('iitg_dev');
+    expect(cached).not.toBeNull();
+    expect('isFollowing' in cached!).toBe(false);
+  });
+
+  it('keeps circuit states isolated per provider', async () => {
+    const fake = createFakeRedis(true);
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    await cache.recordProviderFailure('groq', true);
+    expect((await cache.getCircuitState('groq')).state).toBe('OPEN');
+    expect((await cache.getCircuitState('gemini')).state).toBe('CLOSED');
+    expect((await cache.getCircuitState('openrouter')).state).toBe('CLOSED');
   });
 });
