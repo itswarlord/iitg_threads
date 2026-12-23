@@ -133,7 +133,9 @@ export function idStr(val: unknown): string | null {
   if (val === null || val === undefined) return null;
   if (typeof val === 'string') return val || null;
   if (typeof val === 'object' && '_id' in (val as Record<string, unknown>)) {
-    return idStr((val as Record<string, unknown>)._id);
+    // Mongoose ObjectId defines a self-referential `_id` getter (`oid._id === oid`).
+    const inner = (val as Record<string, unknown>)._id;
+    if (inner !== val) return idStr(inner);
   }
   const s = String(val);
   return s && s !== '[object Object]' ? s : null;

@@ -1,6 +1,8 @@
+import mongoose from 'mongoose';
 import { describe, expect, it } from 'vitest';
 import {
   buildContext,
+  idStr,
   shrinkContextForProvider,
   type ContextPostNode,
 } from '../../backend/src/services/llm/context';
@@ -344,6 +346,12 @@ describe('2-tier context builder & shrinkContextForProvider', () => {
       buildGraphDeps([]),
     );
     expect(npCtx.contextChars).toBeLessThanOrEqual(2800);
+  });
+
+  it('handles self-referential Mongoose ObjectId values in idStr without stack overflow', () => {
+    const oid = new mongoose.Types.ObjectId();
+    expect(idStr(oid)).toBe(oid.toHexString());
+    expect(idStr({ _id: oid })).toBe(oid.toHexString());
   });
 });
 
