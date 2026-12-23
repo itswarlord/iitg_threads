@@ -284,7 +284,7 @@ export function PostComposer({
           <div
             role="radiogroup"
             aria-label="Post channel"
-            className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="mb-2 flex flex-wrap items-center gap-1.5 pb-1"
           >
             {POST_CHANNELS.map((channel) => {
               const active = selectedChannel === channel;

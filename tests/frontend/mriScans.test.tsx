@@ -463,9 +463,21 @@ describe('Dual MRI Scans & Personalization UI', () => {
       }
       if (url === '/api/users/me/context/settings' && method === 'PUT') {
         const body = JSON.parse(String(init?.body ?? '{}'));
+        const nextSettings = { ...currentMRI.settings, ...body };
+        const mutedSet = new Set<string>(nextSettings.mutedKeys);
+        const base = makeMRI();
         currentMRI = {
           ...currentMRI,
-          settings: { ...currentMRI.settings, ...body },
+          settings: nextSettings,
+          tier2: {
+            ...currentMRI.tier2,
+            topChannels: base.tier2.topChannels.filter(
+              (c) => !mutedSet.has(`channel:${c.key.toLowerCase()}`),
+            ),
+            topHashtags: base.tier2.topHashtags.filter(
+              (t) => !mutedSet.has(`tag:${t.key.toLowerCase()}`),
+            ),
+          },
         };
         return new Response(JSON.stringify(currentMRI), {
           status: 200,

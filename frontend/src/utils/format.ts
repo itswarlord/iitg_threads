@@ -1,4 +1,4 @@
-import type { UserFlairDTO } from '@shared';
+import { CHANNEL_META, type PostChannel, type UserFlairDTO } from '@shared';
 
 export function formatRelativeTime(iso: string): string {
   const date = new Date(iso);
@@ -103,4 +103,38 @@ export function formatUserFlair(
     parts.push(yearLabel);
   }
   return parts.join(' · ');
+}
+
+const AI_CATEGORY_DISPLAY: Record<string, string> = {
+  quick_qa: 'Quick Q&A',
+  coding: 'Coding',
+  reasoning: 'Reasoning',
+  creative: 'Creative',
+  general: 'General',
+};
+
+const CHECKPOINT_MODE_DISPLAY: Record<string, string> = {
+  none: 'None',
+  llm: 'LLM',
+  heuristic: 'Heuristic',
+};
+
+export function formatAICategoryLabel(category: string): string {
+  return AI_CATEGORY_DISPLAY[category.toLowerCase()] ?? category;
+}
+
+export function formatCheckpointModeLabel(mode: string): string {
+  return CHECKPOINT_MODE_DISPLAY[mode.toLowerCase()] ?? mode;
+}
+
+export function formatChannelLabel(key: string): string {
+  const clean = key.trim().toLowerCase();
+  const meta = CHANNEL_META[clean as PostChannel];
+  if (meta) return meta.label;
+  return clean ? clean[0].toUpperCase() + clean.slice(1).replace(/_/g, ' ') : key;
+}
+
+export function formatHashtagLabel(tag: string): string {
+  const clean = tag.trim().replace(/^#/, '');
+  return clean ? `#${clean}` : tag;
 }

@@ -30,37 +30,37 @@ export const MRI_ROLE_META: Record<
 > = {
   root: {
     label: 'Pinned Root',
-    borderClass: 'border-l-4 border-l-[#1D9BF0]',
-    pillClass: 'bg-[#1D9BF0]/10 text-[#1D9BF0]',
+    borderClass: 'bg-[#1D9BF0]/[0.04]',
+    pillClass: 'bg-[#1D9BF0]/10 text-[#0C71B8]',
   },
   quote: {
     label: 'Quote',
-    borderClass: 'border-l-4 border-l-[#1D9BF0]',
-    pillClass: 'bg-[#1D9BF0]/10 text-[#1D9BF0]',
+    borderClass: 'bg-[#1D9BF0]/[0.04]',
+    pillClass: 'bg-[#1D9BF0]/10 text-[#0C71B8]',
   },
   checkpoint: {
     label: 'Checkpoint',
-    borderClass: 'border-l-4 border-l-[#D97706]',
-    pillClass: 'bg-[#D97706]/15 text-[#D97706]',
+    borderClass: 'bg-[#D97706]/[0.05]',
+    pillClass: 'bg-[#D97706]/12 text-[#9A5200]',
   },
   tier1: {
     label: 'Tier 1 Live',
-    borderClass: 'border-l-4 border-l-[#00BA7C]',
-    pillClass: 'bg-[#00BA7C]/15 text-[#00BA7C]',
+    borderClass: 'bg-[#00BA7C]/[0.05]',
+    pillClass: 'bg-[#00BA7C]/12 text-[#007A52]',
   },
   sibling: {
     label: 'Sibling Peek',
-    borderClass: 'border-l-4 border-dashed border-l-[#536471]',
+    borderClass: 'bg-[#F7F9F9]',
     pillClass: 'bg-[#EFF3F4] text-[#536471]',
   },
   trigger: {
     label: 'Trigger',
-    borderClass: 'border-l-4 border-l-[#0F1419]',
+    borderClass: 'bg-[#0F1419]/[0.03]',
     pillClass: 'bg-[#0F1419] text-white',
   },
   dropped: {
     label: 'Outside Budget',
-    borderClass: 'opacity-55',
+    borderClass: 'opacity-50',
     pillClass: 'bg-[#EFF3F4] text-[#536471]',
   },
 };

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Cpu, ScanEye, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Cpu, ScanEye } from 'lucide-react';
 import type { AIMessageMetaDTO } from '@shared';
+import { formatAICategoryLabel, formatCheckpointModeLabel } from '../../utils/format';
 
 interface GrokXRayPillProps {
   meta: AIMessageMetaDTO;
@@ -32,22 +33,21 @@ export function GrokXRayPill({
             {meta.providerUsed}/{meta.modelUsed}
           </span>
           <span>·</span>
-          <span>{meta.category}</span>
+          <span>{formatAICategoryLabel(meta.category)}</span>
           <span>·</span>
-          <span>{meta.latencyMs}ms</span>
+          <span className="tabular-nums">{meta.latencyMs}ms</span>
           {meta.cacheHit && (
-            <span className="rounded-full bg-[#00BA7C]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#008A5C]">
-              cache
+            <span className="rounded-full bg-[#00BA7C]/12 px-1.5 py-0.5 text-[11px] font-medium text-[#007A52]">
+              Cached
             </span>
           )}
           {meta.fallbackUsed && (
-            <span className="rounded-full bg-[#F59E0B]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#B45309]">
-              fallback
+            <span className="rounded-full bg-[#D97706]/12 px-1.5 py-0.5 text-[11px] font-medium text-[#9A5200]">
+              Fallback
             </span>
           )}
           {meta.userContextApplied && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
-              <Sparkles className="h-2.5 w-2.5" />
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-medium text-[#0C71B8]">
               Personalized
             </span>
           )}
@@ -99,7 +99,9 @@ export function GrokXRayPill({
             </div>
             <div>
               <span className="text-[#536471]">Checkpoint:</span>{' '}
-              <span className="font-medium text-[#0F1419]">{meta.checkpointMode}</span>
+              <span className="font-medium text-[#0F1419]">
+                {formatCheckpointModeLabel(meta.checkpointMode)}
+              </span>
             </div>
             <div>
               <span className="text-[#536471]">Cache hit:</span>{' '}
@@ -113,18 +115,24 @@ export function GrokXRayPill({
             </div>
             <div>
               <span className="text-[#536471]">Tokens:</span>{' '}
-              <span className="font-medium text-[#0F1419]">
-                {meta.promptTokens}→{meta.completionTokens}
+              <span className="font-medium tabular-nums text-[#0F1419]">
+                {meta.promptTokens} in / {meta.completionTokens} out
+              </span>
+            </div>
+            <div>
+              <span className="text-[#536471]">Context size:</span>{' '}
+              <span className="font-medium tabular-nums text-[#0F1419]">
+                {meta.contextChars.toLocaleString()} chars
               </span>
             </div>
             <div>
               <span className="text-[#536471]">Latency:</span>{' '}
-              <span className="font-medium text-[#0F1419]">{meta.latencyMs}ms</span>
+              <span className="font-medium tabular-nums text-[#0F1419]">{meta.latencyMs}ms</span>
             </div>
             {meta.userContextApplied && (
               <div>
-                <span className="text-[#536471]">User context:</span>{' '}
-                <span className="font-medium text-[#0F1419]">
+                <span className="text-[#536471]">Personal context:</span>{' '}
+                <span className="font-medium tabular-nums text-[#0F1419]">
                   {typeof meta.userContextChars === 'number'
                     ? `${meta.userContextChars} chars`
                     : 'Applied'}
