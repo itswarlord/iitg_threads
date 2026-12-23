@@ -238,7 +238,7 @@ async function personalizeTrendsForViewer(
       .sort((a, b) => {
         const aBoost = (a.personalized ? 1 : 0) + (signals.tagScores[a.tag.toLowerCase()] ?? 0);
         const bBoost = (b.personalized ? 1 : 0) + (signals.tagScores[b.tag.toLowerCase()] ?? 0);
-        if (a.personalized !== b.personalized) return bBoost - aBoost;
+        if (aBoost !== bBoost) return bBoost - aBoost;
         return b.count - a.count;
       });
   } catch {

@@ -5,6 +5,6 @@ import { optionalAuth } from '../middleware/auth';
 const router = Router();
 
 router.get('/search', optionalAuth, search);
-router.get('/trends', getTrends);
+router.get('/trends', optionalAuth, getTrends);
 
 export default router;

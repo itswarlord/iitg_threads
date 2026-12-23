@@ -122,6 +122,19 @@ describe('backend/src/utils/serialize.ts', () => {
     expect(meta.checkpointMode).toBe('none');
     expect(meta.contextTurns).toBe(0);
     expect(meta.cacheHit).toBe(false);
+
+    const personalized = serializeAIMessageMeta({
+      triggerTag: 'grok',
+      providerUsed: 'gemini',
+      modelUsed: 'gemini-2.0-flash',
+      category: 'quick_qa',
+      routingReason: 'ok',
+      latencyMs: 120,
+      userContextApplied: true,
+      userContextChars: 184,
+    });
+    expect(personalized.userContextApplied).toBe(true);
+    expect(personalized.userContextChars).toBe(184);
   });
 
   it('serializes posts with 1-level repost nesting cap and strips deleted tombstone data', () => {

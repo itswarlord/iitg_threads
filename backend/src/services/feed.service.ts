@@ -228,10 +228,14 @@ export function rankForYouForUser(
     globalRankMap.set(c.postId, idx + 1);
   });
 
+  const chScale = Math.max(1, ...Object.values(signals.channelScores));
+  const tagScale = Math.max(1, ...Object.values(signals.hashtagScores));
+  const authorScale = Math.max(1, ...Object.values(signals.authorScores));
+
   const scored = candidates.map((c) => {
     const chKey = c.channel.toLowerCase();
     const isChannelMuted = mutedSet.has(`channel:${chKey}`);
-    const chRaw = Math.max(0, Math.min(1, signals.channelScores[chKey] ?? signals.channelScores[c.channel] ?? 0));
+    const chRaw = Math.max(0, Math.min(1, (signals.channelScores[chKey] ?? signals.channelScores[c.channel] ?? 0) / chScale));
     const channelBoost = isChannelMuted ? MUTED_PENALTY : chRaw * 0.45;
 
     const normTags = c.hashtags.map((t) => t.toLowerCase().replace(/^#/, '')).filter(Boolean);
@@ -239,7 +243,7 @@ export function rankForYouForUser(
     let bestTag = '';
     let bestTagScore = 0;
     for (const tag of normTags) {
-      const s = Math.max(0, Math.min(1, signals.hashtagScores[tag] ?? 0));
+      const s = Math.max(0, Math.min(1, (signals.hashtagScores[tag] ?? 0) / tagScale));
       if (s > bestTagScore) {
         bestTagScore = s;
         bestTag = tag;
@@ -255,12 +259,16 @@ export function rankForYouForUser(
       0,
       Math.min(
         1,
-        signals.authorScores[c.authorId] ?? (normHandle ? signals.authorScores[normHandle] : 0) ?? 0,
+        (signals.authorScores[c.authorId] ?? (normHandle ? signals.authorScores[normHandle] : 0) ?? 0) /
+          authorScale,
       ),
     );
     const authorBoost = isAuthorMuted ? MUTED_PENALTY : authorRaw * 0.35;
 
-    const finalScore = c.gravityScore * Math.max(0.2, 1 + channelBoost + tagBoost + authorBoost);
+    const isMuted = isChannelMuted || isTagMuted || isAuthorMuted;
+    const finalScore = isMuted
+      ? c.gravityScore * Math.max(0.2, 1 + MUTED_PENALTY)
+      : c.gravityScore * Math.max(0.2, 1 + channelBoost + tagBoost + authorBoost);
 
     let baseReason: string | undefined;
     if (!isChannelMuted && channelBoost > 0 && channelBoost >= tagBoost && channelBoost >= authorBoost) {
@@ -280,7 +288,7 @@ export function rankForYouForUser(
       finalScore,
       globalRank: globalRankMap.get(c.postId) ?? 1,
       baseReason,
-      isMuted: isChannelMuted || isTagMuted || isAuthorMuted,
+      isMuted,
     };
   });
 

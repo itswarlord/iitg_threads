@@ -1,6 +1,5 @@
 import type {
   FeedRankDiffItemDTO,
-  ThreadContextScanDTO,
   UpdateUserContextSettingsInput,
 } from '@shared';
 import type { NextFunction, Request, Response } from 'express';
@@ -19,23 +18,9 @@ import {
 
 async function loadRankingDiffSafe(userId: string): Promise<FeedRankDiffItemDTO[]> {
   try {
-    const fn = (
-      feedService as unknown as {
-        computeFeedRankingPreview?: (
-          uid: string,
-          signals: {
-            channelScores: Record<string, number>;
-            hashtagScores: Record<string, number>;
-            authorScores: Record<string, number>;
-            mutedKeys: string[];
-          },
-        ) => Promise<FeedRankDiffItemDTO[]>;
-      }
-    ).computeFeedRankingPreview;
-    if (typeof fn !== 'function') return [];
     const signals = await getUserProfileSignals(userId);
     if (!signals.personalizeFeed) return [];
-    return await fn(userId, {
+    return await feedService.computeFeedRankingPreview(userId, {
       channelScores: signals.channelScores,
       hashtagScores: signals.tagScores,
       authorScores: signals.authorScores,
@@ -127,21 +112,7 @@ export async function getPostContextScan(
     const viewerId = req.user?.id;
     const userContext = viewerId ? await getUserContextSnippet(viewerId) : null;
 
-    const simulateFn = (
-      llmContext as {
-        simulateContextScan?: (input: {
-          targetPostId: string;
-          triggerPost: llmContext.ContextPostNode;
-          userContext?: typeof userContext;
-        }) => Promise<ThreadContextScanDTO>;
-      }
-    ).simulateContextScan;
-
-    if (typeof simulateFn !== 'function') {
-      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Context scan simulator is not available yet');
-    }
-
-    const scan = await simulateFn({
+    const scan = await llmContext.simulateContextScan({
       targetPostId: id,
       triggerPost: focal,
       userContext,

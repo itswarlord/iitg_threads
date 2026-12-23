@@ -51,6 +51,8 @@ export interface SerializableAIMessageMeta {
   completionTokens?: number;
   latencyMs: number;
   cacheHit?: boolean;
+  userContextApplied?: boolean;
+  userContextChars?: number;
 }
 
 export interface SerializableAIFailure {
@@ -182,6 +184,12 @@ export function serializeAIMessageMeta(doc: SerializableAIMessageMeta): AIMessag
     completionTokens: doc.completionTokens ?? 0,
     latencyMs: doc.latencyMs,
     cacheHit: Boolean(doc.cacheHit),
+    ...(doc.userContextApplied !== undefined
+      ? { userContextApplied: Boolean(doc.userContextApplied) }
+      : {}),
+    ...(typeof doc.userContextChars === 'number'
+      ? { userContextChars: doc.userContextChars }
+      : {}),
   };
 }
 

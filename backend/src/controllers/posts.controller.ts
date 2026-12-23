@@ -102,7 +102,7 @@ async function togglePostArrayField(
 ): Promise<{
   active: boolean;
   count: number;
-  postMeta: { authorId: string; channel?: PostChannel; hashtags: string[] };
+  postMeta: { authorId: string; authorHandle?: string; channel?: PostChannel; hashtags: string[] };
 }> {
   assertObjectId(postId);
 
@@ -112,6 +112,7 @@ async function togglePostArrayField(
     aiStatus: { $ne: 'failed' },
   })
     .select('_id author channel hashtags')
+    .populate('author', 'handle')
     .lean();
 
   if (!target) {
@@ -144,11 +145,14 @@ async function togglePostArrayField(
 
   const updated = await PostModel.findById(postId).select(field).lean();
   const list = updated ? (updated[field] as unknown[] | undefined) : undefined;
+  const targetAuthor =
+    target.author && typeof target.author === 'object' ? (target.author as { _id?: unknown; handle?: string }) : null;
   return {
     active,
     count: Array.isArray(list) ? list.length : 0,
     postMeta: {
-      authorId: String(target.author),
+      authorId: targetAuthor?._id ? String(targetAuthor._id) : String(target.author),
+      authorHandle: targetAuthor?.handle,
       channel: target.channel as PostChannel | undefined,
       hashtags: Array.isArray(target.hashtags) ? target.hashtags : [],
     },
@@ -397,6 +401,7 @@ export async function likePost(
       type: active ? 'like' : 'unlike',
       postId: id,
       targetUserId: postMeta.authorId,
+      targetHandle: postMeta.authorHandle,
       channel: postMeta.channel,
       hashtags: postMeta.hashtags,
     });
@@ -425,6 +430,7 @@ export async function repostPost(
       type: active ? 'repost' : 'unrepost',
       postId: id,
       targetUserId: postMeta.authorId,
+      targetHandle: postMeta.authorHandle,
       channel: postMeta.channel,
       hashtags: postMeta.hashtags,
     });
@@ -448,6 +454,7 @@ export async function bookmarkPost(
       type: active ? 'bookmark' : 'unbookmark',
       postId: id,
       targetUserId: postMeta.authorId,
+      targetHandle: postMeta.authorHandle,
       channel: postMeta.channel,
       hashtags: postMeta.hashtags,
     });
@@ -468,6 +475,7 @@ export async function replyToPost(
 
     const parent = await PostModel.findById(parentId)
       .select('_id author rootPostId channel deletedAt aiStatus')
+      .populate('author', 'handle')
       .lean();
     if (!parent) {
       throw new AppError(404, 'NOT_FOUND', 'Post not found');
@@ -493,8 +501,10 @@ export async function replyToPost(
 
     await PostModel.updateOne({ _id: parent._id }, { $inc: { repliesCount: 1 } });
 
+    const parentAuthor =
+      parent.author && typeof parent.author === 'object' ? (parent.author as { _id?: unknown; handle?: string }) : null;
     await createNotification({
-      recipientId: String(parent.author),
+      recipientId: parentAuthor?._id ? String(parentAuthor._id) : String(parent.author),
       actorId: viewerId,
       type: 'reply',
       postId: String(reply._id),
@@ -515,7 +525,8 @@ export async function replyToPost(
       userId: viewerId,
       type: 'reply',
       postId: String(reply._id),
-      targetUserId: String(parent.author),
+      targetUserId: parentAuthor?._id ? String(parentAuthor._id) : String(parent.author),
+      targetHandle: parentAuthor?.handle,
       channel: (parent.channel as PostChannel | undefined) ?? 'general',
       hashtags: parsed.hashtags,
     });

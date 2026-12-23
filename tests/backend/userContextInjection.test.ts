@@ -434,10 +434,32 @@ describe('orchestrator.ts personalization across all 4 tags & scopeHash cache is
     const keys = Array.from(cacheStore.keys());
     expect(keys[0]).not.toBe(keys[1]);
 
-    // User A repeats -> hits User A's scoped cache
+    // User A repeats -> hits User A's scoped cache and preserves exact cached userContext metadata
     const getSpyA2 = vi.fn(async ({ tag, content, scopeHash }) =>
       cacheStore.get(`${tag}:${scopeHash ?? 'anon'}:${content}`) ?? null,
     );
+    const persistA2 = vi.fn(async (input) => ({
+      id: 'ai-a2',
+      author: { id: 'ai-grok', handle: 'grok', name: 'Grok', isAI: true, aiTag: 'grok' },
+      content: input.content,
+      deleted: false,
+      parentPostId: input.parentPostId,
+      rootPostId: input.rootPostId,
+      repostOf: null,
+      channel: 'general',
+      hashtags: [],
+      mentions: [],
+      likesCount: 0,
+      repostsCount: 0,
+      repliesCount: 0,
+      bookmarksCount: 0,
+      views: 0,
+      likedByMe: false,
+      repostedByMe: false,
+      bookmarkedByMe: false,
+      aiMeta: input.meta,
+      createdAt: new Date().toISOString(),
+    }));
     await orchestrator.triggerForPost(
       {
         post: makeNode({ _id: 'post-a2', content: promptContent }),
@@ -446,10 +468,15 @@ describe('orchestrator.ts personalization across all 4 tags & scopeHash cache is
         aiTags: ['grok'],
         clientIp: '127.0.0.1',
       },
-      { ...makeDeps(), getCachedReply: getSpyA2 },
+      { ...makeDeps(), getCachedReply: getSpyA2, persistAISuccess: persistA2 },
     );
     await orchestrator.waitForIdle();
-    expect(await getSpyA2.mock.results[0].value).not.toBeNull();
+    const cachedHitValue = await getSpyA2.mock.results[0].value;
+    expect(cachedHitValue).not.toBeNull();
+    expect(persistA2).toHaveBeenCalledTimes(1);
+    expect(persistA2.mock.calls[0][0].meta.cacheHit).toBe(true);
+    expect(persistA2.mock.calls[0][0].meta.userContextApplied).toBe(cachedHitValue.userContextApplied);
+    expect(persistA2.mock.calls[0][0].meta.userContextChars).toBe(cachedHitValue.userContextChars);
   });
 });
 
@@ -550,5 +577,55 @@ describe('feed.service.ts personalized For You ranking, muted penalties, and 20%
     // All muted posts (channel, tag, author) drop to the bottom with equal 0.3x multiplier
     const tailIds = ranked.slice(-3).map((r) => r.postId);
     expect(tailIds).toEqual(['p-muted-ch', 'p-muted-tag', 'p-muted-auth']);
+  });
+
+  it('scales raw affinity scores above 1.0 proportionally and keeps muted channels suppressed despite matching tags/authors', () => {
+    const signals: UserFeedSignals = {
+      channelScores: { academics: 60, placements: 6 },
+      hashtagScores: { dsa: 40 },
+      authorScores: { 'auth-fav': 30 },
+      mutedKeys: ['channel:hostels'],
+    };
+
+    const candidates: FeedRankCandidate[] = [
+      {
+        postId: 'p-strong',
+        gravityScore: 10,
+        channel: 'academics',
+        hashtags: [],
+        authorId: 'u1',
+        authorHandle: 'u1',
+      },
+      {
+        postId: 'p-weak',
+        gravityScore: 10,
+        channel: 'placements',
+        hashtags: [],
+        authorId: 'u2',
+        authorHandle: 'u2',
+      },
+      {
+        postId: 'p-muted-combo',
+        gravityScore: 10,
+        channel: 'hostels',
+        hashtags: ['dsa'],
+        authorId: 'auth-fav',
+        authorHandle: 'fav',
+      },
+      {
+        postId: 'p-neutral',
+        gravityScore: 10,
+        channel: 'general',
+        hashtags: [],
+        authorId: 'u3',
+        authorHandle: 'u3',
+      },
+    ];
+
+    const ranked = rankForYouForUser(candidates, signals);
+    const byId = new Map(ranked.map((r) => [r.postId, r]));
+
+    expect(byId.get('p-strong')!.finalScore).toBeGreaterThan(byId.get('p-weak')!.finalScore);
+    expect(byId.get('p-muted-combo')!.finalScore).toBeLessThan(byId.get('p-neutral')!.finalScore);
   });
 });

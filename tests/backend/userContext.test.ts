@@ -120,6 +120,8 @@ vi.mock('../../backend/src/services/cache.service', async (importOriginal) => {
   };
 });
 
+import { UserGraphEdgeModel } from '../../backend/src/models/UserGraphEdge';
+import { acquireUserContextLock } from '../../backend/src/services/cache.service';
 import {
   buildOwnerScopedEdgeKey,
   computeDecayedWeight,
@@ -360,5 +362,45 @@ describe('User Context Engine', () => {
     expect(userB).toMatch(/^ai:cache:grok:llama-3\.1:scopeB456:[a-f0-9]{64}$/);
     expect(userA).not.toBe(userB);
     expect(userA).not.toBe(unscoped);
+  });
+
+  it('reads per-user feed epoch only once in getUserForYouLatestSnapshotId', async () => {
+    const fake = createFakeRedisWithLists(true);
+    const getSpy = vi.spyOn(fake.client, 'get');
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: () => true,
+      onBypass: () => {},
+    });
+
+    await cache.getUserForYouLatestSnapshotId('u1', 'all');
+    const uepochReads = getSpy.mock.calls.filter(([k]) => k === 'feed:foryou:u:u1:uepoch');
+    expect(uepochReads).toHaveLength(1);
+  });
+
+  it('recomputes mutedKeys immediately even when background context lock is held', async () => {
+    vi.mocked(acquireUserContextLock).mockResolvedValueOnce(false);
+    await updateUserContextSettings('507f1f77bcf86cd799439011', {
+      mutedKeys: ['channel:academics'],
+    });
+
+    expect(Array.isArray(mockState.lastProfileUpdate?.topChannels)).toBe(true);
+    const updatedChannels = mockState.lastProfileUpdate?.topChannels as Array<{ key: string }>;
+    expect(updatedChannels.some((c) => c.key === 'academics')).toBe(false);
+  });
+
+  it('rejects rate-limited manual refresh before mutating graph edges', async () => {
+    mockState.rateLimitAllowed = false;
+    const bulkSpy = vi.mocked(UserGraphEdgeModel.bulkWrite);
+    const delSpy = vi.mocked(UserGraphEdgeModel.deleteMany);
+    bulkSpy.mockClear();
+    delSpy.mockClear();
+
+    await expect(
+      processUserContext('507f1f77bcf86cd799439011', { forceDossier: true, manual: true }),
+    ).rejects.toMatchObject({ statusCode: 429, code: 'RATE_LIMITED' });
+
+    expect(bulkSpy).not.toHaveBeenCalled();
+    expect(delSpy).not.toHaveBeenCalled();
   });
 });

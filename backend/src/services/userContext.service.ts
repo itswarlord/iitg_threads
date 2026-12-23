@@ -578,6 +578,35 @@ export async function processUserContext(
       .sort((a, b) => b.score - a.score)
       .slice(0, 5);
 
+    // Dossier synthesis decision & manual rate-limit check BEFORE mutating graph edges
+    const currentDossierMode: DossierMode = (existingProfile?.dossierMode as DossierMode) ?? 'none';
+    let profileMarkdown = existingProfile?.profileMarkdown ?? '';
+    let dossierMode: DossierMode = currentDossierMode;
+    let dossierUpdatedAt: Date | null = existingProfile?.dossierUpdatedAt ?? null;
+    let pendingEventsSinceDossier = existingProfile?.pendingEventsSinceDossier ?? 0;
+
+    const shouldRefreshDossier =
+      Boolean(opts.forceDossier) ||
+      pendingEventsSinceDossier >= 5 ||
+      currentDossierMode === 'none';
+
+    const circuit = shouldRefreshDossier ? await getCircuitState('groq') : null;
+    const groqAvailable = Boolean(
+      shouldRefreshDossier && env.GROQ_API_KEY && env.GROQ_MODEL_FAST && circuit?.state !== 'OPEN',
+    );
+    let rateAllowed = true;
+    if (shouldRefreshDossier && groqAvailable) {
+      const rl = await checkAndRecordRateLimit('ratelimit:dossier:global', env.USER_DOSSIER_MAX_PER_MIN);
+      rateAllowed = rl.allowed;
+      if (!rateAllowed && opts.manual) {
+        throw new AppError(
+          429,
+          'RATE_LIMITED',
+          'Dossier refresh rate limit reached. Please try again in a minute.',
+        );
+      }
+    }
+
     // Tier 3 Graph Edges (owner-scoped edgeKey)
     const activeEdgeKeys: string[] = [];
     const bulkOps: Array<Record<string, unknown>> = [];
@@ -699,18 +728,6 @@ export async function processUserContext(
       ...(activeEdgeKeys.length > 0 ? { edgeKey: { $nin: activeEdgeKeys } } : {}),
     });
 
-    // Dossier synthesis (Groq primary, preserve existing 'llm' dossier on transient failure)
-    const currentDossierMode: DossierMode = (existingProfile?.dossierMode as DossierMode) ?? 'none';
-    let profileMarkdown = existingProfile?.profileMarkdown ?? '';
-    let dossierMode: DossierMode = currentDossierMode;
-    let dossierUpdatedAt: Date | null = existingProfile?.dossierUpdatedAt ?? null;
-    let pendingEventsSinceDossier = existingProfile?.pendingEventsSinceDossier ?? 0;
-
-    const shouldRefreshDossier =
-      Boolean(opts.forceDossier) ||
-      pendingEventsSinceDossier >= 5 ||
-      currentDossierMode === 'none';
-
     const flair: UserFlairDTO = {
       ...(user.hostel ? { hostel: user.hostel } : {}),
       ...(user.branch ? { branch: user.branch } : {}),
@@ -719,21 +736,6 @@ export async function processUserContext(
 
     if (shouldRefreshDossier) {
       const threadThemes = await fetchRecentThreadThemes(userId);
-      const circuit = await getCircuitState('groq');
-      const groqAvailable = Boolean(env.GROQ_API_KEY && env.GROQ_MODEL_FAST && circuit.state !== 'OPEN');
-
-      let rateAllowed = true;
-      if (groqAvailable) {
-        const rl = await checkAndRecordRateLimit('ratelimit:dossier:global', env.USER_DOSSIER_MAX_PER_MIN);
-        rateAllowed = rl.allowed;
-        if (!rateAllowed && opts.manual) {
-          throw new AppError(
-            429,
-            'RATE_LIMITED',
-            'Dossier refresh rate limit reached. Please try again in a minute.',
-          );
-        }
-      }
 
       let groqSucceeded = false;
       if (groqAvailable && rateAllowed) {
@@ -846,7 +848,7 @@ export async function getUserContextSnippet(userId: string): Promise<UserContext
   if (profile?.profileMarkdown) {
     const cleanMd = profile.profileMarkdown
       .replace(/^#+\s*/gm, '')
-      .replace(/[*_`]/g, '')
+      .replace(/[*`]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (cleanMd) {
@@ -1093,7 +1095,7 @@ export async function updateUserContextSettings(
     (nextMuted.length !== prevMuted.size || nextMuted.some((k) => !prevMuted.has(k)));
 
   if (mutedChanged) {
-    await processUserContext(userId);
+    await processUserContext(userId, { manual: true });
   } else {
     await invalidateUserForYouLatest(userId);
   }

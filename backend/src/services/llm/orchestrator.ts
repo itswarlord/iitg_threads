@@ -20,6 +20,7 @@ import { type SerializablePost, serializePost } from '../../utils/serialize';
 import { POST_POPULATE_PATHS } from '../feed.service';
 import { createNotification } from '../notification.service';
 import { aiStreamBus } from './aiStreamBus';
+import { computeScopeHash } from '../userContext.service';
 import { type CheckpointDeps, maybeCheckpointSummary } from './checkpoint';
 import {
   type BuiltContext,
@@ -144,6 +145,8 @@ export interface CachedAIReplyValue {
   routingReason: string;
   promptTokens: number;
   completionTokens: number;
+  userContextApplied?: boolean;
+  userContextChars?: number;
 }
 
 export interface LoadedRetryTarget {
@@ -835,13 +838,7 @@ class Orchestrator {
         }
       }
       const userContextText = userContext?.text?.trim() ?? '';
-      const scopeHash = userContextText
-        ? crypto
-            .createHash('sha256')
-            .update(`${params.triggerAuthorId}|${userContextText}`)
-            .digest('hex')
-            .slice(0, 12)
-        : undefined;
+      const scopeHash = computeScopeHash(params.triggerAuthorId, userContextText);
 
       // Check quote-aware prompt cache BEFORE user LLM rate limit (standalone root posts only)
       const isStandaloneRoot = parentId === null;
@@ -920,8 +917,8 @@ class Orchestrator {
               completionTokens: cached.completionTokens,
               latencyMs,
               cacheHit: true,
-              userContextApplied: Boolean(userContextText),
-              userContextChars: userContextText.length,
+              userContextApplied: cached.userContextApplied ?? Boolean(userContextText),
+              userContextChars: cached.userContextChars ?? userContextText.length,
             },
           });
 
@@ -1120,6 +1117,8 @@ class Orchestrator {
                 routingReason: decision.routingReason,
                 promptTokens: result.promptTokens,
                 completionTokens: result.completionTokens,
+                userContextApplied: activeCtx.userContextApplied,
+                userContextChars: activeCtx.userContextChars,
               },
             });
           }

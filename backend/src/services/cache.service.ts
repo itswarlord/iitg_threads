@@ -292,8 +292,10 @@ export function createCacheService(provider: CacheClientProvider) {
     epoch?: number,
   ): Promise<string | null> =>
     withRedis(async (client) => {
-      const resolvedEpoch = epoch ?? (await getUserForYouEpoch(userId) >= 0 ? await getForYouEpoch(channel) : 0);
-      const uEpoch = await getUserForYouEpoch(userId);
+      const [resolvedEpoch, uEpoch] = await Promise.all([
+        epoch !== undefined ? Promise.resolve(epoch) : getForYouEpoch(channel),
+        getUserForYouEpoch(userId),
+      ]);
       const ch = !channel || channel === 'all' ? 'all' : channel;
       return client.get(`feed:foryou:u:${userId}:${ch}:e${resolvedEpoch}:ue${uEpoch}:latest`);
     }, null);
