@@ -1,3 +1,4 @@
+import { POST_CHANNELS } from '@shared';
 import { type HydratedDocument, type InferSchemaType, Schema, model } from 'mongoose';
 import './AIMessageMeta';
 
@@ -85,6 +86,11 @@ const postSchema = new Schema(
       ref: 'Post',
       default: null,
     },
+    channel: {
+      type: String,
+      enum: POST_CHANNELS,
+      default: 'general',
+    },
     likes: {
       type: [{ type: Schema.Types.ObjectId, ref: 'User' }],
       default: [],
@@ -144,6 +150,7 @@ const postSchema = new Schema(
 );
 
 postSchema.index({ parentPostId: 1, deletedAt: 1, createdAt: -1 });
+postSchema.index({ channel: 1, parentPostId: 1, deletedAt: 1, createdAt: -1 });
 postSchema.index({ rootPostId: 1, createdAt: 1 });
 postSchema.index({ author: 1, deletedAt: 1, createdAt: -1 });
 postSchema.index({ hashtags: 1, deletedAt: 1, createdAt: -1 });

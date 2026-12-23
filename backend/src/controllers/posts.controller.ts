@@ -1,10 +1,12 @@
-import type {
-  CreatePostInput,
-  CreateReplyInput,
-  NotificationType,
-  PendingAIReplyDTO,
-  PostDTO,
-  SSEEvent,
+import {
+  type CreatePostInput,
+  type CreateReplyInput,
+  type NotificationType,
+  POST_CHANNELS,
+  type PendingAIReplyDTO,
+  type PostChannel,
+  type PostDTO,
+  type SSEEvent,
 } from '@shared';
 import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
@@ -33,6 +35,16 @@ import { type SerializablePost, serializePost } from '../utils/serialize';
 
 const MAX_ANCESTOR_DEPTH = 30;
 const FEED_TABS = new Set(['foryou', 'following']);
+const VALID_CHANNELS = new Set<string>(POST_CHANNELS);
+
+function parseChannelFilter(raw: unknown): PostChannel | 'all' {
+  const val = String(raw ?? 'all').trim().toLowerCase();
+  if (!val || val === 'all') return 'all';
+  if (!VALID_CHANNELS.has(val)) {
+    throw new AppError(400, 'INVALID_CHANNEL', 'Invalid channel filter');
+  }
+  return val as PostChannel;
+}
 
 type ToggleField = 'likes' | 'reposts' | 'bookmarks';
 
@@ -157,6 +169,7 @@ export async function getFeed(
     if (!FEED_TABS.has(tab)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid feed tab');
     }
+    const channel = parseChannelFilter(req.query.channel);
 
     const sinceRaw = typeof req.query.since === 'string' ? req.query.since.trim() : '';
     if (sinceRaw) {
@@ -168,7 +181,7 @@ export async function getFeed(
         }
         authorIds = [viewer._id, ...(viewer.following ?? [])];
       }
-      const newCount = await countNewRootPosts(sinceRaw, authorIds);
+      const newCount = await countNewRootPosts(sinceRaw, authorIds, channel);
       res.status(200).json({ posts: [], nextCursor: null, newCount });
       return;
     }
@@ -182,8 +195,8 @@ export async function getFeed(
 
     const result =
       tab === 'following'
-        ? await getFollowingFeed(viewerId, cursor, limit)
-        : await getForYouFeed(viewerId, cursor, limit);
+        ? await getFollowingFeed(viewerId, cursor, limit, channel)
+        : await getForYouFeed(viewerId, cursor, limit, undefined, channel);
 
     res.status(200).json(result);
   } catch (err) {
@@ -198,7 +211,7 @@ export async function createPost(
 ): Promise<void> {
   try {
     const viewerId = req.user!.id;
-    const { content, repostOfId } = req.body as CreatePostInput;
+    const { content, repostOfId, channel } = req.body as CreatePostInput;
     const parsed = parsePostText(content);
 
     let quotedAuthorId: string | null = null;
@@ -217,6 +230,7 @@ export async function createPost(
       author: viewerId,
       content,
       repostOf: repostOfId ?? null,
+      channel: channel ?? 'general',
       hashtags: parsed.hashtags,
       mentions: parsed.mentions,
     });
@@ -236,7 +250,7 @@ export async function createPost(
     }
 
     await Promise.all([
-      invalidateForYouLatest(),
+      invalidateForYouLatest(channel ?? 'general'),
       invalidateProfile(req.user!.handle),
       invalidateTrends(),
     ]);
@@ -329,7 +343,7 @@ export async function deletePost(
   try {
     const id = String(req.params.id ?? '').trim();
     const prePost = mongoose.isValidObjectId(id)
-      ? await PostModel.findById(id).select('_id parentPostId hashtags aiStatus').lean()
+      ? await PostModel.findById(id).select('_id parentPostId hashtags aiStatus channel').lean()
       : null;
 
     const result = await deletePostWithTombstone(id, req.user!.id);
@@ -337,7 +351,7 @@ export async function deletePost(
     if (prePost && prePost.aiStatus !== 'failed') {
       const invalidations: Promise<void>[] = [
         invalidateProfile(req.user!.handle),
-        invalidateForYouLatest(),
+        invalidateForYouLatest((prePost.channel as PostChannel | undefined) ?? 'general'),
       ];
       if (!prePost.parentPostId || (prePost.hashtags?.length ?? 0) > 0) {
         invalidations.push(invalidateTrends());
@@ -405,7 +419,7 @@ export async function replyToPost(
     assertObjectId(parentId);
 
     const parent = await PostModel.findById(parentId)
-      .select('_id author rootPostId deletedAt aiStatus')
+      .select('_id author rootPostId channel deletedAt aiStatus')
       .lean();
     if (!parent) {
       throw new AppError(404, 'NOT_FOUND', 'Post not found');
@@ -424,6 +438,7 @@ export async function replyToPost(
       content,
       parentPostId: parent._id,
       rootPostId,
+      channel: (parent.channel as PostChannel | undefined) ?? 'general',
       hashtags: parsed.hashtags,
       mentions: parsed.mentions,
     });

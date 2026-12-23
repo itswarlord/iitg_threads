@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PostDTO } from '@shared';
+import type { PostChannel, PostDTO } from '@shared';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler';
 import { AIMessageMetaModel } from '../models/AIMessageMeta';
@@ -9,13 +9,15 @@ import { UserModel } from '../models/User';
 import { type SerializablePost, serializePost } from '../utils/serialize';
 import { aiStreamBus } from './llm/aiStreamBus';
 
+export type FeedChannelFilter = PostChannel | 'all';
+
 export const POST_POPULATE_PATHS = [
-  { path: 'author', select: '_id handle name isAI aiTag' },
+  { path: 'author', select: '_id handle name isAI aiTag verified hostel branch yearLabel' },
   { path: 'aiMeta' },
   {
     path: 'repostOf',
     populate: [
-      { path: 'author', select: '_id handle name isAI aiTag' },
+      { path: 'author', select: '_id handle name isAI aiTag verified hostel branch yearLabel' },
       { path: 'aiMeta' },
     ],
   },
@@ -27,9 +29,9 @@ export interface ForYouSnapshot {
 }
 
 export interface ForYouFeedCacheAdapter {
-  getLatestSnapshotId(): Promise<string | null>;
+  getLatestSnapshotId(channel?: FeedChannelFilter): Promise<string | null>;
   getSnapshot(snapshotId: string): Promise<ForYouSnapshot | null>;
-  saveSnapshot(snapshot: ForYouSnapshot): Promise<boolean | void>;
+  saveSnapshot(snapshot: ForYouSnapshot, channel?: FeedChannelFilter): Promise<boolean | void>;
 }
 
 export interface FeedPageResult {
@@ -95,20 +97,26 @@ async function aggregateForYouRows(
   refTimeMs: number,
   limit: number,
   cursor?: { score: number; id: string },
+  channel?: FeedChannelFilter,
 ): Promise<GravityAggregateRow[]> {
   const refDate = new Date(refTimeMs);
   const ageHoursExpr = {
     $max: [0, { $divide: [{ $subtract: [refDate, '$createdAt'] }, 3_600_000] }],
   };
 
+  const matchFilter: Record<string, unknown> = {
+    parentPostId: null,
+    deletedAt: null,
+    aiStatus: { $ne: 'failed' },
+    createdAt: { $lte: refDate },
+  };
+  if (channel && channel !== 'all') {
+    matchFilter.channel = channel;
+  }
+
   const pipeline: mongoose.PipelineStage[] = [
     {
-      $match: {
-        parentPostId: null,
-        deletedAt: null,
-        aiStatus: { $ne: 'failed' },
-        createdAt: { $lte: refDate },
-      },
+      $match: matchFilter,
     },
     {
       $addFields: {
@@ -181,12 +189,14 @@ async function getForYouOffline(
   viewerId: string,
   limit: number,
   parsedCursor?: { refTimeMs: number; score: number; id: string },
+  channel: FeedChannelFilter = 'all',
 ): Promise<FeedPageResult> {
   const refTimeMs = parsedCursor?.refTimeMs ?? Date.now();
   const rows = await aggregateForYouRows(
     refTimeMs,
     limit + 1,
     parsedCursor ? { score: parsedCursor.score, id: parsedCursor.id } : undefined,
+    channel,
   );
 
   const hasMore = rows.length > limit;
@@ -208,12 +218,18 @@ export async function getForYouFeed(
   cursor?: string,
   limit = 20,
   cache: ForYouFeedCacheAdapter | undefined = defaultFeedCacheAdapter,
+  channel: FeedChannelFilter = 'all',
 ): Promise<FeedPageResult> {
   const safeLimit = clampFeedLimit(limit);
   const trimmedCursor = cursor?.trim() || undefined;
 
   if (trimmedCursor && !trimmedCursor.startsWith('snap:')) {
-    return getForYouOffline(viewerId, safeLimit, parseOfflineForYouCursor(trimmedCursor));
+    return getForYouOffline(
+      viewerId,
+      safeLimit,
+      parseOfflineForYouCursor(trimmedCursor),
+      channel,
+    );
   }
 
   if (cache) {
@@ -225,13 +241,13 @@ export async function getForYouFeed(
       offset = parsed.offset;
       snapshot = await cache.getSnapshot(parsed.snapshotId);
       if (!snapshot) {
-        const latestId = await cache.getLatestSnapshotId();
+        const latestId = await cache.getLatestSnapshotId(channel);
         if (latestId) {
           snapshot = await cache.getSnapshot(latestId);
         }
       }
     } else {
-      const latestId = await cache.getLatestSnapshotId();
+      const latestId = await cache.getLatestSnapshotId(channel);
       if (latestId) {
         snapshot = await cache.getSnapshot(latestId);
       }
@@ -239,12 +255,12 @@ export async function getForYouFeed(
 
     if (!snapshot) {
       const refTimeMs = Date.now();
-      const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS);
+      const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS, undefined, channel);
       const freshSnapshot: ForYouSnapshot = {
         snapshotId: crypto.randomUUID(),
         ids: rows.map((r) => String(r._id)),
       };
-      const saved = await cache.saveSnapshot(freshSnapshot);
+      const saved = await cache.saveSnapshot(freshSnapshot, channel);
       if (saved !== false) {
         snapshot = freshSnapshot;
       } else {
@@ -275,7 +291,7 @@ export async function getForYouFeed(
     // Graceful fallback if Redis went offline mid-scroll without a cache adapter
     const { offset } = parseSnapshotCursor(trimmedCursor);
     const refTimeMs = Date.now();
-    const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS);
+    const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS, undefined, channel);
     const pageRows = rows.slice(offset, offset + safeLimit);
     const posts = await hydratePostsByIds(
       pageRows.map((r) => String(r._id)),
@@ -290,13 +306,14 @@ export async function getForYouFeed(
     };
   }
 
-  return getForYouOffline(viewerId, safeLimit);
+  return getForYouOffline(viewerId, safeLimit, undefined, channel);
 }
 
 export async function getFollowingFeed(
   viewerId: string,
   cursor?: string,
   limit = 20,
+  channel: FeedChannelFilter = 'all',
 ): Promise<FeedPageResult> {
   const safeLimit = clampFeedLimit(limit);
   const viewer = await UserModel.findById(viewerId).select('following').lean();
@@ -311,6 +328,9 @@ export async function getFollowingFeed(
     aiStatus: { $ne: 'failed' },
     author: { $in: authorIds },
   };
+  if (channel !== 'all') {
+    filter.channel = channel;
+  }
 
   const trimmedCursor = cursor?.trim();
   if (trimmedCursor) {
@@ -352,6 +372,7 @@ export async function getFollowingFeed(
 export async function countNewRootPosts(
   sinceIso: string,
   authorIds?: unknown[],
+  channel: FeedChannelFilter = 'all',
 ): Promise<number> {
   const sinceDate = new Date(sinceIso);
   if (Number.isNaN(sinceDate.getTime())) {
@@ -366,6 +387,9 @@ export async function countNewRootPosts(
   };
   if (authorIds && authorIds.length > 0) {
     filter.author = { $in: authorIds };
+  }
+  if (channel !== 'all') {
+    filter.channel = channel;
   }
 
   return PostModel.countDocuments(filter);

@@ -1,4 +1,11 @@
-import type { NewsItemDTO, PostDTO, TrendDTO, UserDTO } from '@shared';
+import {
+  type NewsItemDTO,
+  POST_CHANNELS,
+  type PostChannel,
+  type PostDTO,
+  type TrendDTO,
+  type UserDTO,
+} from '@shared';
 import type { NextFunction, Request, Response } from 'express';
 import type mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler';
@@ -16,35 +23,74 @@ import {
 } from '../utils/serialize';
 
 const SEARCH_TYPES = new Set(['all', 'users', 'posts']);
-const NEWS_PRIORITY_HANDLES = new Set(['campus_pulse', 'tech_wire']);
-const NEWS_PRIORITY_TAGS = new Set(['campus', 'hackathon', 'ai', 'news', 'sysdesign']);
+const VALID_CHANNELS = new Set<string>(POST_CHANNELS);
+const NEWS_PRIORITY_HANDLES = new Set([
+  'campus_pulse',
+  'acad_office',
+  'swc_iitg',
+  'hab_updates',
+  'coding_club',
+  'fec_iitg',
+  'tech_board',
+  'sports_board',
+  'placement_cell',
+]);
+const NEWS_PRIORITY_TAGS = new Set([
+  'iitg',
+  'campus',
+  'academics',
+  'hostels',
+  'interiit',
+  'placements',
+  'hackathon',
+  'codefest',
+  'swc',
+  'lostfound',
+]);
 
 function inferTrendCategory(tag: string): string {
   const lower = tag.toLowerCase();
+  if (['interiit', 'sports', 'chess', 'badminton', 'volleyball'].includes(lower)) {
+    return 'Inter IIT';
+  }
+  if (['academics', 'grades', 'winter2027', 'midsems', 'endsems', 'registration', 'erp', 'amgen'].includes(lower)) {
+    return 'Academics';
+  }
+  if (['hostels', 'hostel', 'kapili', 'lohit', 'subansiri', 'brahmaputra', 'mess', 'khoka', 'laundry'].includes(lower)) {
+    return 'Hostels';
+  }
+  if (['placements', 'intern', 'ccd', 'quant', 'codefest', 'iicpc', 'hackathon', 'infosec'].includes(lower)) {
+    return 'Placements';
+  }
+  if (['lostfound', 'lost', 'found'].includes(lower)) {
+    return 'Lost & Found';
+  }
+  if (['clubs', 'swc', 'codingclub', 'fec', 'techboard', 'polygon', 'aisymposium', 'alcheringa', 'techniche'].includes(lower)) {
+    return 'Clubs & Fests';
+  }
   if (['ai', 'llm', 'grok', 'gemini', 'groq', 'openrouter'].includes(lower)) {
     return 'AI & Tech';
   }
-  if (['campus', 'hackathon', 'iitg'].includes(lower)) {
-    return 'Campus';
-  }
-  if (
-    ['sysdesign', 'backend', 'frontend', 'redis', 'mongodb', 'typescript', 'webdev', 'security', 'architecture', 'algorithms', 'design'].includes(
-      lower,
-    )
-  ) {
-    return 'Engineering';
-  }
-  return 'Trending';
+  return 'Campus';
 }
 
 function inferNewsCategory(authorHandle: string, hashtags: string[]): string {
-  if (authorHandle === 'campus_pulse' || hashtags.some((t) => t === 'campus' || t === 'hackathon')) {
-    return 'Campus';
+  if (authorHandle === 'acad_office' || hashtags.some((t) => ['academics', 'grades', 'winter2027', 'registration'].includes(t))) {
+    return 'Academics';
   }
-  if (hashtags.some((t) => t === 'ai' || t === 'llm')) {
-    return 'AI & Tech';
+  if (authorHandle === 'hab_updates' || hashtags.some((t) => ['hostels', 'mess', 'laundry'].includes(t))) {
+    return 'Hostels';
   }
-  return 'Technology';
+  if (authorHandle === 'sports_board' || hashtags.some((t) => ['interiit', 'sports'].includes(t))) {
+    return 'Inter IIT';
+  }
+  if (authorHandle === 'placement_cell' || hashtags.some((t) => ['placements', 'hackathon', 'infosec'].includes(t))) {
+    return 'Placements';
+  }
+  if (['swc_iitg', 'coding_club', 'fec_iitg', 'tech_board'].includes(authorHandle)) {
+    return 'Clubs & Fests';
+  }
+  return 'Campus';
 }
 
 async function countPostsByAuthorIds(
@@ -78,32 +124,45 @@ export async function search(
   try {
     const rawQ = String(req.query.q ?? '').trim().slice(0, 100);
     const type = String(req.query.type ?? 'all').trim().toLowerCase();
+    const rawChannel = String(req.query.channel ?? 'all').trim().toLowerCase();
 
     if (!SEARCH_TYPES.has(type)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid search type');
     }
+    if (rawChannel !== 'all' && rawChannel !== '' && !VALID_CHANNELS.has(rawChannel)) {
+      throw new AppError(400, 'INVALID_CHANNEL', 'Invalid channel filter');
+    }
+    const channel: PostChannel | 'all' =
+      rawChannel && rawChannel !== 'all' ? (rawChannel as PostChannel) : 'all';
 
-    if (!rawQ) {
+    if (!rawQ && channel === 'all') {
       res.status(200).json({ users: [], posts: [] });
       return;
     }
 
     const viewerId = req.user?.id;
-    const escaped = escapeRegex(rawQ);
-    const contentRegex = new RegExp(escaped, 'i');
-    const strippedHandle = rawQ.replace(/^[@#]/, '').trim();
-    const handleRegex = strippedHandle ? new RegExp(escapeRegex(strippedHandle), 'i') : contentRegex;
-    const hashtagClean = rawQ.replace(/^#/, '').toLowerCase();
-
     let users: UserDTO[] = [];
     let posts: PostDTO[] = [];
 
-    if (type === 'all' || type === 'users') {
+    if (rawQ && (type === 'all' || type === 'users')) {
+      const escaped = escapeRegex(rawQ);
+      const contentRegex = new RegExp(escaped, 'i');
+      const strippedHandle = rawQ.replace(/^[@#]/, '').trim();
+      const handleRegex = strippedHandle
+        ? new RegExp(escapeRegex(strippedHandle), 'i')
+        : contentRegex;
+
       const matchedUsers = await UserModel.find({
         $or: [{ onboarded: true }, { isAI: true }],
         $and: [
           {
-            $or: [{ handle: handleRegex }, { name: contentRegex }],
+            $or: [
+              { handle: handleRegex },
+              { name: contentRegex },
+              { hostel: contentRegex },
+              { branch: contentRegex },
+              { yearLabel: contentRegex },
+            ],
           },
         ],
       })
@@ -117,11 +176,22 @@ export async function search(
     }
 
     if (type === 'all' || type === 'posts') {
-      const postDocs = (await PostModel.find({
+      const postFilter: Record<string, unknown> = {
         deletedAt: null,
         aiStatus: { $ne: 'failed' },
-        $or: [{ content: contentRegex }, { hashtags: hashtagClean }],
-      })
+      };
+      if (channel !== 'all') {
+        postFilter.channel = channel;
+      }
+      if (rawQ) {
+        const contentRegex = new RegExp(escapeRegex(rawQ), 'i');
+        const hashtagClean = rawQ.replace(/^#/, '').toLowerCase();
+        postFilter.$or = [{ content: contentRegex }, { hashtags: hashtagClean }];
+      } else {
+        postFilter.parentPostId = null;
+      }
+
+      const postDocs = (await PostModel.find(postFilter)
         .sort({ createdAt: -1, _id: -1 })
         .limit(30)
         .populate(POST_POPULATE_PATHS)

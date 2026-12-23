@@ -274,6 +274,7 @@ vi.mock('../../backend/src/models/Post', () => ({
 import {
   computeGravityScore,
   deletePostWithTombstone,
+  getFollowingFeed,
   getForYouFeed,
   type ForYouFeedCacheAdapter,
   type ForYouSnapshot,
@@ -569,5 +570,35 @@ describe('gravity ranking, snapshot/offline pagination & tombstone rules', () =>
     const doneResult = await deletePostWithTombstone(String(completedTarget._id), String(owner));
     expect(doneResult).toEqual({ deletedId: String(completedTarget._id), mode: 'hard' });
     expect(db.posts.has(String(completedTarget._id))).toBe(false);
+  });
+
+  it('filters For You and Following feeds by channel and defaults missing channel to general', async () => {
+    const owner = makeId(1);
+    seedUser(owner, 'owner');
+
+    const acadPost = {
+      ...seedPost({ _id: makeId(901), author: owner, content: 'Midsem notes #academics' }),
+      channel: 'academics',
+    };
+    const hostelPost = {
+      ...seedPost({ _id: makeId(902), author: owner, content: 'Kapili chai #hostels' }),
+      channel: 'hostels',
+    };
+    const legacyPost = seedPost({ _id: makeId(903), author: owner, content: 'Old post' });
+    db.posts.set(String(acadPost._id), acadPost);
+    db.posts.set(String(hostelPost._id), hostelPost);
+    db.posts.set(String(legacyPost._id), legacyPost);
+
+    const acadPage = await getForYouFeed(String(owner), undefined, 10, undefined, 'academics');
+    expect(acadPage.posts.map((p) => p.id)).toEqual([String(acadPost._id)]);
+    expect(acadPage.posts[0].channel).toBe('academics');
+
+    const hostelFollowing = await getFollowingFeed(String(owner), undefined, 10, 'hostels');
+    expect(hostelFollowing.posts.map((p) => p.id)).toEqual([String(hostelPost._id)]);
+    expect(hostelFollowing.posts[0].channel).toBe('hostels');
+
+    const allPage = await getForYouFeed(String(owner), undefined, 10, undefined, 'all');
+    const legacyDto = allPage.posts.find((p) => p.id === String(legacyPost._id));
+    expect(legacyDto?.channel).toBe('general');
   });
 });
