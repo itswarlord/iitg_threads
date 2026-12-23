@@ -289,11 +289,11 @@ $$G(p) = \frac{2L + 3R + 4C + 1}{(\max(0,\; h) + 2)^{1.5}}$$
 
 Each signal dimension is normalized against the user's highest score in that dimension (with a minimum denominator of `1`, preventing tiny noisy values from scaling up to `1.0`):
 
-$$\hat{s}_{\text{ch}}(p) = \operatorname{clamp}\!\left(\frac{S_{\text{ch}}(p.\text{channel})}{\max(1,\; \max_c S_{\text{ch}}(c))},\; 0,\; 1\right)$$
+$$\hat{s}_{\text{ch}}(p) = \text{clamp}\!\left(\frac{S_{\text{ch}}(p.\text{channel})}{\max(1,\; \max_c S_{\text{ch}}(c))},\; 0,\; 1\right)$$
 
-$$\hat{s}_{\text{tag}}(p) = \max_{t \in p.\text{hashtags}}\; \operatorname{clamp}\!\left(\frac{S_{\text{tag}}(t)}{\max(1,\; \max_u S_{\text{tag}}(u))},\; 0,\; 1\right)$$
+$$\hat{s}_{\text{tag}}(p) = \max_{t \in p.\text{hashtags}}\; \text{clamp}\!\left(\frac{S_{\text{tag}}(t)}{\max(1,\; \max_u S_{\text{tag}}(u))},\; 0,\; 1\right)$$
 
-$$\hat{s}_{\text{author}}(p) = \operatorname{clamp}\!\left(\frac{S_{\text{author}}(p.\text{author})}{\max(1,\; \max_a S_{\text{author}}(a))},\; 0,\; 1\right)$$
+$$\hat{s}_{\text{author}}(p) = \text{clamp}\!\left(\frac{S_{\text{author}}(p.\text{author})}{\max(1,\; \max_a S_{\text{author}}(a))},\; 0,\; 1\right)$$
 
 Each normalized affinity maps to a bounded boost (or a mute penalty $m = -0.70$):
 
