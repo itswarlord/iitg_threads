@@ -6,6 +6,7 @@ export interface KeyboardShortcutHandlers {
   onNext?: () => void;
   onPrev?: () => void;
   onLike?: () => void;
+  onEnter?: () => void;
   onEscape?: () => void;
 }
 
@@ -15,6 +16,13 @@ function isEditableElement(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (target.isContentEditable) return true;
   return Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'));
+}
+
+function isInteractiveOrInModal(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest('button, a, [role="button"], [role="link"], [role="dialog"], [aria-modal="true"]'),
+  );
 }
 
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers, enabled = true): void {
@@ -32,6 +40,16 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers, enabled
 
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableElement(event.target)) return;
+
+      if (event.key === 'Enter') {
+        if (
+          !isInteractiveOrInModal(event.target) &&
+          !document.querySelector('[role="dialog"][aria-modal="true"]')
+        ) {
+          handlersRef.current.onEnter?.();
+        }
+        return;
+      }
 
       const key = event.key.toLowerCase();
       if (key === 'n') {

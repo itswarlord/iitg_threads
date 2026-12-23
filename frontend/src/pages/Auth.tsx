@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import { loginSchema, signupSchema } from '@shared';
@@ -15,6 +15,10 @@ export default function Auth() {
   const { login, signup } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    document.title = 'Sign in / X Clone';
+  }, []);
 
   const handleFillDemo = () => {
     setMode('login');

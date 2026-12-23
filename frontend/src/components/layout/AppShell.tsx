@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { AvatarBadge } from '../common/AvatarBadge';
 import { useToast } from '../common/Toast';
 import { PostComposer } from '../post/PostComposer';
@@ -17,6 +18,7 @@ interface AppShellProps {
   onNextShortcut?: () => void;
   onPrevShortcut?: () => void;
   onLikeShortcut?: () => void;
+  onEnterShortcut?: () => void;
   onEscapeShortcut?: () => void;
 }
 
@@ -26,25 +28,34 @@ export function AppShell({
   onNextShortcut,
   onPrevShortcut,
   onLikeShortcut,
+  onEnterShortcut,
   onEscapeShortcut,
 }: AppShellProps) {
   const [composeOpen, setComposeOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const composeModalRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const { user, suggestions } = useAuth();
   const { createPost, trends } = useFeed();
   const { showToast } = useToast();
 
   useEffect(() => {
-    if (!composeOpen) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    return () => {
-      if (prevFocused?.isConnected) prevFocused.focus();
-    };
-  }, [composeOpen]);
+    document.title = title ? `${title} / X Clone` : 'X Clone';
+  }, [title]);
+
+  useModalFocusTrap(composeOpen, composeModalRef);
+
+  const openCompose = () => {
+    if (!user) {
+      showToast('Please sign in to post', 'error');
+      navigate('/auth');
+      return;
+    }
+    setComposeOpen(true);
+  };
 
   useKeyboardShortcuts({
-    onCompose: () => setComposeOpen(true),
+    onCompose: openCompose,
     onSearch: () => {
       if (searchInputRef.current) {
         searchInputRef.current.focus();
@@ -55,6 +66,7 @@ export function AppShell({
     onNext: onNextShortcut,
     onPrev: onPrevShortcut,
     onLike: onLikeShortcut,
+    onEnter: onEnterShortcut,
     onEscape: () => {
       if (composeOpen) {
         setComposeOpen(false);
@@ -84,7 +96,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-white text-[#0F1419]">
       <div className="mx-auto flex max-w-[1265px] justify-center">
-        <LeftSidebar onComposeClick={() => setComposeOpen(true)} />
+        <LeftSidebar onComposeClick={openCompose} />
 
         <main className="min-h-screen w-full max-w-[600px] border-x border-[#EFF3F4] pb-16 md:pb-0">
           <header className="sticky top-0 z-20 flex h-[57px] items-center gap-3 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:hidden">
@@ -111,7 +123,7 @@ export function AppShell({
         <RightSidebar searchInputRef={searchInputRef} />
       </div>
 
-      <MobileBottomNav onComposeClick={() => setComposeOpen(true)} />
+      <MobileBottomNav onComposeClick={openCompose} />
 
       {composeOpen && (
         <div
@@ -122,6 +134,7 @@ export function AppShell({
           onClick={() => setComposeOpen(false)}
         >
           <div
+            ref={composeModalRef}
             className="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >

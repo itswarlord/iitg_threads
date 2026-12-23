@@ -92,7 +92,13 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
           }));
 
         if (newFollowNotifications.length > 0) {
-          await NotificationModel.insertMany(newFollowNotifications);
+          try {
+            await NotificationModel.insertMany(newFollowNotifications);
+          } catch (notifErr) {
+            logger.warn('[ERROR]', 'Failed to create onboarding follow notifications', {
+              error: notifErr instanceof Error ? notifErr.message : String(notifErr),
+            });
+          }
         }
       }
     }
@@ -170,8 +176,8 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       throw new AppError(400, 'INVALID_HANDLE', 'Handle is required');
     }
 
-    const tab = String(req.query.tab ?? 'posts').trim().toLowerCase();
-    if (!PROFILE_TABS.has(tab)) {
+    const rawTab = String(req.query.tab ?? '').trim().toLowerCase();
+    if (rawTab && !PROFILE_TABS.has(rawTab)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid profile tab');
     }
 
@@ -181,7 +187,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       aiStatus: { $ne: 'failed' },
     };
 
-    const buildPostQuery = (targetId: string | mongoose.Types.ObjectId) =>
+    const buildPostQuery = (targetId: string | mongoose.Types.ObjectId, tab: string) =>
       tab === 'posts'
         ? { ...baseFilter, author: targetId, parentPostId: null }
         : tab === 'replies'
@@ -190,9 +196,10 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
 
     const cachedProfile = await getCachedProfile(handle);
     if (cachedProfile) {
+      const effectiveTab = rawTab || (cachedProfile.isAI ? 'replies' : 'posts');
       logger.info('[CACHE HIT]', `profile:${handle}`);
       const [posts, followingExists] = await Promise.all([
-        PostModel.find(buildPostQuery(cachedProfile.id))
+        PostModel.find(buildPostQuery(cachedProfile.id, effectiveTab))
           .sort({ createdAt: -1 })
           .limit(50)
           .populate(POST_POPULATE_PATHS)
@@ -208,6 +215,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
           isFollowing: viewerId ? Boolean(followingExists) : undefined,
         },
         posts: posts.map((post) => serializePost(post, viewerId)),
+        tab: effectiveTab,
       });
       return;
     }
@@ -217,10 +225,11 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
       throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
 
+    const effectiveTab = rawTab || (targetUser.isAI ? 'replies' : 'posts');
     logger.info('[CACHE MISS]', `profile:${handle}`);
 
     const [posts, countMap] = await Promise.all([
-      PostModel.find(buildPostQuery(targetUser._id))
+      PostModel.find(buildPostQuery(targetUser._id, effectiveTab))
         .sort({ createdAt: -1 })
         .limit(50)
         .populate(POST_POPULATE_PATHS)
@@ -234,6 +243,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
     res.status(200).json({
       user: userDto,
       posts: posts.map((post) => serializePost(post, viewerId)),
+      tab: effectiveTab,
     });
   } catch (err) {
     next(err);

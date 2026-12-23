@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { PostDTO, UserDTO } from '@shared';
 import { RichText } from '../../frontend/src/components/common/RichText';
 import { ToastProvider } from '../../frontend/src/components/common/Toast';
@@ -514,7 +514,7 @@ describe('Stage 1 Core Components', () => {
     expect(result.current.feed.postsById[replyId]).toBeUndefined();
   });
 
-  it('surfaces error toast and preserves typed draft when AppShell guest submission fails', async () => {
+  it('shows sign-in error toast and redirects to /auth when guest tries to compose in AppShell', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ trends: [], news: [] }), {
         status: 200,
@@ -523,27 +523,30 @@ describe('Stage 1 Core Components', () => {
     );
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/explore']}>
         <ToastProvider>
           <AuthProvider>
             <FeedProvider>
-              <AppShell title="Home">
-                <div>Feed content</div>
-              </AppShell>
+              <Routes>
+                <Route
+                  path="/explore"
+                  element={
+                    <AppShell title="Explore">
+                      <div>Feed content</div>
+                    </AppShell>
+                  }
+                />
+                <Route path="/auth" element={<div>Auth Redirect Target</div>} />
+              </Routes>
             </FeedProvider>
           </AuthProvider>
         </ToastProvider>
       </MemoryRouter>,
     );
 
-    // Open compose modal and try submitting as guest
     fireEvent.click(screen.getByRole('button', { name: /new post/i }));
-    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
-    fireEvent.change(textbox, { target: { value: 'Guest attempt', selectionStart: 13 } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^post$/i }));
-    });
     expect(await screen.findByText(/please sign in to post/i)).toBeTruthy();
-    expect(textbox.value).toBe('Guest attempt');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByText('Auth Redirect Target')).toBeTruthy();
   });
 });

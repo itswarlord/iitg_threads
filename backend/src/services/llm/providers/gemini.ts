@@ -151,6 +151,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Provide
         timeoutMs: req.timeoutMs,
         sleepFn: options.sleepFn,
         onDelta,
+        onReset: req.onAttemptReset,
         streamCall: async (signal, emitChunk) => {
           const res = await postGemini(true, signal);
           if (!res.body) {

@@ -351,9 +351,12 @@ export function FeedProvider({ children }: { children: ReactNode }) {
             : prev,
         );
       }
+      if (res.post.hashtags.length > 0) {
+        void refreshTrends();
+      }
       return res;
     },
-    [user, ingestPosts],
+    [user, ingestPosts, refreshTrends],
   );
 
   const deletePost = useCallback(
@@ -393,10 +396,11 @@ export function FeedProvider({ children }: { children: ReactNode }) {
 
       postsByIdRef.current = applyDelete(postsByIdRef.current);
       setPostsById((prev) => applyDelete(prev));
+      void refreshTrends();
 
       return res;
     },
-    [],
+    [refreshTrends],
   );
 
   const optimisticTogglePost = useCallback(

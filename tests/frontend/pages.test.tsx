@@ -111,16 +111,16 @@ function setupMockApi() {
 
     if (path.startsWith('/api/users/') && method === 'GET') {
       const handle = decodeURIComponent(path.replace('/api/users/', '')).toLowerCase();
-      const tab = url.searchParams.get('tab') ?? 'posts';
       const target = users.find((u) => u.handle.toLowerCase() === handle);
       if (!target) return jsonRes({ error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+      const tab = url.searchParams.get('tab') ?? (target.isAI ? 'replies' : 'posts');
       const tabPosts = posts.filter((p) => {
         if (p.deleted || p.aiStatus === 'failed') return false;
         if (tab === 'likes') return p.likedByMe;
         if (p.author?.handle.toLowerCase() !== handle) return false;
         return tab === 'posts' ? p.parentPostId === null : p.parentPostId !== null;
       });
-      return jsonRes({ user: target, posts: tabPosts });
+      return jsonRes({ user: target, posts: tabPosts, tab });
     }
 
     if (path === '/api/posts/feed' && method === 'GET') {
@@ -502,7 +502,7 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
   });
 
   it('renders human Profile with Edit Profile modal & tabs, plus AI profile (@grok)', async () => {
-    setupMockApi();
+    const fetchSpy = setupMockApi();
     const { unmount } = signInDemoAt('/profile/iitg_dev');
     const main = await screen.findByRole('main');
 
@@ -529,13 +529,18 @@ describe('Stage 2+3 Wired Screens & Routing', () => {
 
     unmount();
 
+    fetchSpy.mockClear();
     signInDemoAt('/profile/grok');
     const grokMain = await screen.findByRole('main');
     expect((await within(grokMain).findAllByText('Grok')).length).toBeGreaterThan(0);
     expect(await within(grokMain).findByText(/deterministic multi-llm auto-router/i)).toBeTruthy();
-    // AI profiles default to Replies tab rather than an empty Posts tab
+    // AI profiles default to Replies tab in a single request rather than refetching
     expect(await within(grokMain).findByText(/single-probe lock key/i)).toBeTruthy();
     expect(within(grokMain).queryByText(/no posts yet/i)).toBeNull();
+    const grokProfileCalls = fetchSpy.mock.calls
+      .map(([input]) => (typeof input === 'string' ? input : input.toString()))
+      .filter((u) => u.includes('/api/users/grok'));
+    expect(grokProfileCalls).toEqual(['/api/users/grok']);
 
     // Manual click on Posts still works
     fireEvent.click(within(grokMain).getByRole('button', { name: /^posts$/i }));
