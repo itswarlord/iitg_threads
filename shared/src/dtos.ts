@@ -124,6 +124,8 @@ export interface AIMessageMetaDTO {
   completionTokens: number;
   latencyMs: number;
   cacheHit: boolean;
+  userContextApplied?: boolean;
+  userContextChars?: number;
 }
 
 export interface AIFailureDTO {
@@ -156,6 +158,7 @@ export interface PostDTO {
   aiStatus?: 'ok' | 'failed';
   aiFailure?: AIFailureDTO | null;
   aiMeta: AIMessageMetaDTO | null;
+  feedReason?: string;
   createdAt: string;
 }
 
@@ -173,6 +176,7 @@ export interface TrendDTO {
   tag: string;
   count: number;
   category: string;
+  personalized?: boolean;
 }
 
 export interface NewsItemDTO {
@@ -248,4 +252,156 @@ export interface GrokTelemetryDTO {
     checkpointMode: CheckpointMode;
     createdAt: string;
   }>;
+}
+
+// --- 3-Tier User Context, Graph & Dual MRI Scan DTOs ---
+
+export type UserSignalType =
+  | 'view'
+  | 'search'
+  | 'like'
+  | 'unlike'
+  | 'repost'
+  | 'unrepost'
+  | 'bookmark'
+  | 'unbookmark'
+  | 'reply'
+  | 'create_post'
+  | 'follow'
+  | 'unfollow'
+  | 'ai_prompt'
+  | 'mute_topic';
+
+export type DossierMode = 'llm' | 'fallback' | 'none';
+export type GraphNodeType = 'user' | 'channel' | 'tag' | 'author';
+export type GraphEdgeType =
+  | 'engages_channel'
+  | 'engages_tag'
+  | 'engages_author'
+  | 'co_occurs_tag';
+
+export interface UserSignalDTO {
+  id: string;
+  type: UserSignalType;
+  weight: number;
+  postId?: string;
+  targetHandle?: string;
+  channel?: PostChannel;
+  hashtags: string[];
+  aiCategory?: RouteCategory;
+  aiTag?: AITag;
+  query?: string;
+  createdAt: string;
+}
+
+export interface ScoredItemDTO {
+  key: string;
+  label: string;
+  score: number;
+  rawWeight?: number;
+  prior?: boolean;
+}
+
+export interface UserContextSettingsDTO {
+  personalizeFeed: boolean;
+  personalizeAI: boolean;
+  mutedKeys: string[];
+}
+
+export interface UserGraphNodeDTO {
+  id: string;
+  type: GraphNodeType;
+  label: string;
+  weight: number;
+}
+
+export interface UserGraphEdgeDTO {
+  src: string;
+  dst: string;
+  edgeType: GraphEdgeType;
+  weight: number;
+  evidenceCount: number;
+}
+
+export interface FeedRankDiffItemDTO {
+  postId: string;
+  preview: string;
+  channel: PostChannel;
+  authorHandle: string;
+  globalRank: number;
+  personalizedRank: number;
+  delta: number;
+  reason: string;
+}
+
+export interface UserContextMRIDTO {
+  settings: UserContextSettingsDTO;
+  tier1: {
+    source: 'redis' | 'mongo_fallback';
+    windowSize: number;
+    events: UserSignalDTO[];
+    staticFlair: UserFlairDTO;
+    bio: string;
+  };
+  tier2: {
+    topChannels: ScoredItemDTO[];
+    topHashtags: ScoredItemDTO[];
+    topAuthors: Array<{ userId: string; handle: string; score: number }>;
+    aiCategories: ScoredItemDTO[];
+    profileMarkdown: string;
+    dossierMode: DossierMode;
+    dossierUpdatedAt: string | null;
+    signalsUpdatedAt: string | null;
+    usedPrior: boolean;
+  };
+  tier3: {
+    nodes: UserGraphNodeDTO[];
+    edges: UserGraphEdgeDTO[];
+  };
+  rankingDiff: FeedRankDiffItemDTO[];
+}
+
+export interface UserContextSnippetDTO {
+  text: string;
+  source: 'llm' | 'fallback' | 'flair';
+  topChannels: string[];
+  topHashtags: string[];
+  topAiCategories: RouteCategory[];
+}
+
+export type ContextScanRole =
+  | 'root'
+  | 'quote'
+  | 'checkpoint'
+  | 'tier1'
+  | 'sibling'
+  | 'trigger'
+  | 'dropped';
+
+export interface ProviderContextScanDTO {
+  provider: ProviderId;
+  totalBudget: number;
+  usedChars: number;
+  sections: {
+    userContext: number;
+    rootQuote: number;
+    siblings: number;
+    tier2: number;
+    tier1: number;
+    trigger: number;
+  };
+  roles: Record<string, ContextScanRole>;
+  checkpointSummary: string | null;
+  checkpointMode: CheckpointMode;
+  checkpointPostId: string | null;
+  siblingPostIds: string[];
+  droppedPostIds: string[];
+  userContextPreview: string | null;
+}
+
+export interface ThreadContextScanDTO {
+  targetPostId: string;
+  providers: Record<ProviderId, ProviderContextScanDTO>;
+  defaultProvider: ProviderId;
+  userContextIncluded: boolean;
 }

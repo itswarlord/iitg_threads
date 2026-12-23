@@ -5,6 +5,8 @@ import type {
   PendingAIReplyDTO,
   PostDTO,
   ProviderId,
+  RouteCategory,
+  UserContextSnippetDTO,
 } from '@shared';
 import mongoose from 'mongoose';
 import { env } from '../../config/env';
@@ -202,6 +204,7 @@ export interface OrchestratorDeps {
     content: string;
     parentPostId: string | null;
     repostOfId: string | null;
+    scopeHash?: string;
   }) => Promise<CachedAIReplyValue | null>;
   setCachedReply?: (params: {
     tag: AITag;
@@ -209,8 +212,16 @@ export interface OrchestratorDeps {
     content: string;
     parentPostId: string | null;
     repostOfId: string | null;
+    scopeHash?: string;
     value: CachedAIReplyValue;
   }) => Promise<void>;
+  getUserContextSnippet?: (userId: string) => Promise<UserContextSnippetDTO | null>;
+  recordAISignal?: (input: {
+    userId: string;
+    aiTag: AITag;
+    aiCategory: RouteCategory;
+    postId: string;
+  }) => void;
   checkUserCacheLimit?: (userId: string) => Promise<boolean>;
   checkUserLLMLimit?: (userId: string) => Promise<boolean>;
   checkIpLimit?: (ip: string) => Promise<boolean>;
@@ -313,6 +324,8 @@ async function defaultPersistAISuccess(input: {
     completionTokens: input.meta.completionTokens,
     latencyMs: input.meta.latencyMs,
     cacheHit: input.meta.cacheHit,
+    userContextApplied: input.meta.userContextApplied ?? false,
+    userContextChars: input.meta.userContextChars ?? 0,
   });
 
   await Promise.all([
@@ -799,6 +812,37 @@ class Orchestrator {
         routingReason: decision.routingReason,
       });
 
+      try {
+        deps.recordAISignal?.({
+          userId: params.triggerAuthorId,
+          aiTag: params.tag,
+          aiCategory: decision.category,
+          postId: params.targetPostId,
+        });
+      } catch {
+        // Fail-open signal recording
+      }
+
+      let userContext: UserContextSnippetDTO | null = null;
+      if (deps.getUserContextSnippet) {
+        try {
+          userContext = await deps.getUserContextSnippet(params.triggerAuthorId);
+        } catch (err) {
+          logger.warn('[GROK CONTEXT]', 'Failed to load user context snippet', {
+            userId: params.triggerAuthorId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      const userContextText = userContext?.text?.trim() ?? '';
+      const scopeHash = userContextText
+        ? crypto
+            .createHash('sha256')
+            .update(`${params.triggerAuthorId}|${userContextText}`)
+            .digest('hex')
+            .slice(0, 12)
+        : undefined;
+
       // Check quote-aware prompt cache BEFORE user LLM rate limit (standalone root posts only)
       const isStandaloneRoot = parentId === null;
       const modelVersion = buildModelVersionHash(params.tag, adapters);
@@ -811,6 +855,7 @@ class Orchestrator {
           content: params.triggerPost.content ?? '',
           parentPostId: null,
           repostOfId,
+          scopeHash,
         });
 
         if (cached) {
@@ -875,6 +920,8 @@ class Orchestrator {
               completionTokens: cached.completionTokens,
               latencyMs,
               cacheHit: true,
+              userContextApplied: Boolean(userContextText),
+              userContextChars: userContextText.length,
             },
           });
 
@@ -913,6 +960,7 @@ class Orchestrator {
           triggerPost: params.triggerPost,
           agentTag: params.tag,
           targetProvider: decision.primaryProvider,
+          userContext,
           ...(walkedAncestors
             ? {
                 ancestors: walkedAncestors.nodes,
@@ -1051,6 +1099,8 @@ class Orchestrator {
               completionTokens: result.completionTokens,
               latencyMs,
               cacheHit: false,
+              userContextApplied: activeCtx.userContextApplied,
+              userContextChars: activeCtx.userContextChars,
             },
           });
 
@@ -1061,6 +1111,7 @@ class Orchestrator {
               content: params.triggerPost.content ?? '',
               parentPostId: null,
               repostOfId,
+              scopeHash,
               value: {
                 content: cleanContent,
                 providerUsed: provider,

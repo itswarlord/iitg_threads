@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import type { PostChannel, PostDTO } from '@shared';
+import type { FeedRankDiffItemDTO, PostChannel, PostDTO } from '@shared';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler';
 import { AIMessageMetaModel } from '../models/AIMessageMeta';
 import { NotificationModel } from '../models/Notification';
 import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
+import { UserContextProfileModel } from '../models/UserContextProfile';
 import { type SerializablePost, serializePost } from '../utils/serialize';
 import { aiStreamBus } from './llm/aiStreamBus';
 
@@ -28,10 +29,57 @@ export interface ForYouSnapshot {
   ids: string[];
 }
 
+export interface PersonalizedForYouSnapshot extends ForYouSnapshot {
+  reasons?: Record<string, string>;
+}
+
 export interface ForYouFeedCacheAdapter {
   getLatestSnapshotId(channel?: FeedChannelFilter): Promise<string | null>;
   getSnapshot(snapshotId: string): Promise<ForYouSnapshot | null>;
   saveSnapshot(snapshot: ForYouSnapshot, channel?: FeedChannelFilter): Promise<boolean | void>;
+  getForYouEpoch?: () => Promise<string>;
+  getUserLatestSnapshotId?: (
+    userId: string,
+    channel?: FeedChannelFilter,
+  ) => Promise<string | null>;
+  getUserSnapshot?: (
+    userId: string,
+    snapshotId: string,
+  ) => Promise<PersonalizedForYouSnapshot | null>;
+  saveUserSnapshot?: (
+    userId: string,
+    snapshot: PersonalizedForYouSnapshot,
+    channel?: FeedChannelFilter,
+  ) => Promise<boolean | void>;
+}
+
+export interface FeedRankCandidate {
+  postId: string;
+  gravityScore: number;
+  channel: PostChannel;
+  hashtags: string[];
+  authorId: string;
+  authorHandle?: string;
+  preview?: string;
+}
+
+export interface UserFeedSignals {
+  channelScores: Record<string, number>;
+  hashtagScores: Record<string, number>;
+  authorScores: Record<string, number>;
+  mutedKeys: string[];
+}
+
+export interface RankedFeedItem {
+  postId: string;
+  channel: PostChannel;
+  authorHandle: string;
+  preview: string;
+  gravityScore: number;
+  finalScore: number;
+  globalRank: number;
+  personalizedRank: number;
+  reason?: string;
 }
 
 export interface FeedPageResult {
@@ -155,6 +203,254 @@ async function aggregateForYouRows(
   return PostModel.aggregate<GravityAggregateRow>(pipeline);
 }
 
+const MUTED_PENALTY = -0.7;
+
+export function rankForYouForUser(
+  candidates: FeedRankCandidate[],
+  signals: UserFeedSignals,
+): RankedFeedItem[] {
+  if (candidates.length === 0) return [];
+
+  const mutedSet = new Set(signals.mutedKeys.map((k) => k.trim().toLowerCase()).filter(Boolean));
+
+  let topChannel: string | null = null;
+  let topChannelScore = 0;
+  for (const [ch, score] of Object.entries(signals.channelScores)) {
+    if (score > topChannelScore && !mutedSet.has(`channel:${ch.toLowerCase()}`)) {
+      topChannel = ch.toLowerCase();
+      topChannelScore = score;
+    }
+  }
+
+  const byGravityOrder = [...candidates].sort((a, b) => b.gravityScore - a.gravityScore);
+  const globalRankMap = new Map<string, number>();
+  byGravityOrder.forEach((c, idx) => {
+    globalRankMap.set(c.postId, idx + 1);
+  });
+
+  const scored = candidates.map((c) => {
+    const chKey = c.channel.toLowerCase();
+    const isChannelMuted = mutedSet.has(`channel:${chKey}`);
+    const chRaw = Math.max(0, Math.min(1, signals.channelScores[chKey] ?? signals.channelScores[c.channel] ?? 0));
+    const channelBoost = isChannelMuted ? MUTED_PENALTY : chRaw * 0.45;
+
+    const normTags = c.hashtags.map((t) => t.toLowerCase().replace(/^#/, '')).filter(Boolean);
+    const isTagMuted = normTags.some((t) => mutedSet.has(`tag:${t}`));
+    let bestTag = '';
+    let bestTagScore = 0;
+    for (const tag of normTags) {
+      const s = Math.max(0, Math.min(1, signals.hashtagScores[tag] ?? 0));
+      if (s > bestTagScore) {
+        bestTagScore = s;
+        bestTag = tag;
+      }
+    }
+    const tagBoost = isTagMuted ? MUTED_PENALTY : bestTagScore * 0.4;
+
+    const normHandle = c.authorHandle ? c.authorHandle.toLowerCase().replace(/^@/, '') : '';
+    const isAuthorMuted =
+      mutedSet.has(`author:${c.authorId.toLowerCase()}`) ||
+      (normHandle ? mutedSet.has(`author:${normHandle}`) : false);
+    const authorRaw = Math.max(
+      0,
+      Math.min(
+        1,
+        signals.authorScores[c.authorId] ?? (normHandle ? signals.authorScores[normHandle] : 0) ?? 0,
+      ),
+    );
+    const authorBoost = isAuthorMuted ? MUTED_PENALTY : authorRaw * 0.35;
+
+    const finalScore = c.gravityScore * Math.max(0.2, 1 + channelBoost + tagBoost + authorBoost);
+
+    let baseReason: string | undefined;
+    if (!isChannelMuted && channelBoost > 0 && channelBoost >= tagBoost && channelBoost >= authorBoost) {
+      baseReason = `For your #${c.channel} interest`;
+    } else if (!isTagMuted && tagBoost > 0 && tagBoost >= authorBoost && bestTag) {
+      baseReason = `Matches #${bestTag}`;
+    } else if (!isAuthorMuted && authorBoost > 0 && normHandle) {
+      baseReason = `You engage with @${normHandle}`;
+    }
+
+    return {
+      postId: c.postId,
+      channel: c.channel,
+      authorHandle: normHandle || 'user',
+      preview: c.preview ?? '',
+      gravityScore: c.gravityScore,
+      finalScore,
+      globalRank: globalRankMap.get(c.postId) ?? 1,
+      baseReason,
+      isMuted: isChannelMuted || isTagMuted || isAuthorMuted,
+    };
+  });
+
+  const byPersonalized = [...scored].sort((a, b) => b.finalScore - a.finalScore);
+  const byGravity = [...scored].sort((a, b) => b.gravityScore - a.gravityScore);
+  const used = new Set<string>();
+  const result: RankedFeedItem[] = [];
+
+  for (let slot = 0; slot < scored.length; slot++) {
+    let picked: (typeof scored)[number] | undefined;
+    let reasonOverride: string | undefined;
+
+    if (slot % 5 === 4 && topChannel) {
+      const serendipity =
+        byGravity.find(
+          (item) => !used.has(item.postId) && item.channel.toLowerCase() !== topChannel && !item.isMuted,
+        ) ??
+        byGravity.find((item) => !used.has(item.postId) && item.channel.toLowerCase() !== topChannel);
+      if (serendipity) {
+        picked = serendipity;
+        reasonOverride = 'Fresh on campus';
+      }
+    }
+
+    if (!picked) {
+      picked = byPersonalized.find((item) => !used.has(item.postId));
+    }
+
+    if (!picked) break;
+    used.add(picked.postId);
+
+    result.push({
+      postId: picked.postId,
+      channel: picked.channel,
+      authorHandle: picked.authorHandle,
+      preview: picked.preview,
+      gravityScore: picked.gravityScore,
+      finalScore: picked.finalScore,
+      globalRank: picked.globalRank,
+      personalizedRank: slot + 1,
+      reason: reasonOverride ?? picked.baseReason,
+    });
+  }
+
+  return result;
+}
+
+async function loadUserSignalsForFeed(viewerId: string): Promise<UserFeedSignals | null> {
+  if (!mongoose.isValidObjectId(viewerId)) return null;
+  const profile = await UserContextProfileModel.findOne({ userId: viewerId })
+    .select('personalizeFeed topChannels topHashtags topAuthors mutedKeys')
+    .lean();
+  if (!profile || profile.personalizeFeed === false) return null;
+
+  const channelScores: Record<string, number> = {};
+  for (const item of profile.topChannels ?? []) {
+    if (item.score > 0) channelScores[item.key.toLowerCase()] = item.score;
+  }
+
+  const hashtagScores: Record<string, number> = {};
+  for (const item of profile.topHashtags ?? []) {
+    if (item.score > 0) hashtagScores[item.key.toLowerCase().replace(/^#/, '')] = item.score;
+  }
+
+  const authorScores: Record<string, number> = {};
+  for (const item of profile.topAuthors ?? []) {
+    if (item.score > 0) {
+      authorScores[String(item.userId)] = item.score;
+      if (item.handle) authorScores[item.handle.toLowerCase().replace(/^@/, '')] = item.score;
+    }
+  }
+
+  const mutedKeys = (profile.mutedKeys ?? []).map((k) => k.toLowerCase());
+  const hasAnySignal =
+    Object.keys(channelScores).length > 0 ||
+    Object.keys(hashtagScores).length > 0 ||
+    Object.keys(authorScores).length > 0 ||
+    mutedKeys.length > 0;
+
+  if (!hasAnySignal) return null;
+  return { channelScores, hashtagScores, authorScores, mutedKeys };
+}
+
+async function buildPersonalizedCandidates(rows: GravityAggregateRow[]): Promise<FeedRankCandidate[]> {
+  if (rows.length === 0) return [];
+  const scoreMap = new Map<string, number>();
+  for (const r of rows) {
+    scoreMap.set(String(r._id), r.score);
+  }
+
+  const docs = await PostModel.find({
+    _id: { $in: rows.map((r) => r._id) },
+    deletedAt: null,
+    aiStatus: { $ne: 'failed' },
+  })
+    .select('_id channel hashtags author content')
+    .populate('author', 'handle')
+    .lean<
+      Array<{
+        _id: unknown;
+        channel?: PostChannel;
+        hashtags?: string[];
+        author?: { _id?: unknown; handle?: string } | unknown;
+        content?: string;
+      }>
+    >();
+
+  const byId = new Map<string, FeedRankCandidate>();
+  for (const doc of docs) {
+    const id = String(doc._id);
+    const authorObj =
+      doc.author && typeof doc.author === 'object' ? (doc.author as { _id?: unknown; handle?: string }) : null;
+    byId.set(id, {
+      postId: id,
+      gravityScore: scoreMap.get(id) ?? 0,
+      channel: doc.channel ?? 'general',
+      hashtags: doc.hashtags ?? [],
+      authorId: authorObj?._id ? String(authorObj._id) : String(doc.author ?? ''),
+      authorHandle: authorObj?.handle,
+      preview: (doc.content ?? '').slice(0, 120),
+    });
+  }
+
+  const ordered: FeedRankCandidate[] = [];
+  for (const r of rows) {
+    const c = byId.get(String(r._id));
+    if (c) ordered.push(c);
+  }
+  return ordered;
+}
+
+export async function computeFeedRankingPreview(
+  userId: string,
+  signalsOverride?: UserFeedSignals | null,
+): Promise<FeedRankDiffItemDTO[]> {
+  const signals = signalsOverride !== undefined ? signalsOverride : await loadUserSignalsForFeed(userId);
+  if (!signals) return [];
+
+  const rows = await aggregateForYouRows(Date.now(), 30);
+  const candidates = await buildPersonalizedCandidates(rows);
+  if (candidates.length === 0) return [];
+
+  const ranked = rankForYouForUser(candidates, signals);
+  const items: FeedRankDiffItemDTO[] = ranked.map((item) => ({
+    postId: item.postId,
+    preview: item.preview,
+    channel: item.channel,
+    authorHandle: item.authorHandle,
+    globalRank: item.globalRank,
+    personalizedRank: item.personalizedRank,
+    delta: item.globalRank - item.personalizedRank,
+    reason: item.reason ?? 'Gravity baseline',
+  }));
+
+  const moved = items.filter((i) => i.delta !== 0);
+  if (moved.length >= 3) {
+    return moved.slice(0, 5);
+  }
+  const seen = new Set(moved.map((m) => m.postId));
+  const padded = [...moved];
+  for (const item of items) {
+    if (padded.length >= 5) break;
+    if (!seen.has(item.postId)) {
+      padded.push(item);
+      seen.add(item.postId);
+    }
+  }
+  return padded;
+}
+
 function parseSnapshotCursor(cursor: string): { snapshotId: string; offset: number } {
   const parts = cursor.split(':');
   if (parts.length !== 3 || parts[0] !== 'snap' || !parts[1]) {
@@ -233,6 +529,83 @@ export async function getForYouFeed(
   }
 
   if (cache) {
+    const canPersonalize =
+      typeof cache.getUserLatestSnapshotId === 'function' &&
+      typeof cache.getUserSnapshot === 'function' &&
+      typeof cache.saveUserSnapshot === 'function';
+    const userSignals = canPersonalize ? await loadUserSignalsForFeed(viewerId) : null;
+
+    if (userSignals && canPersonalize) {
+      let userSnapshot: PersonalizedForYouSnapshot | null = null;
+      let offset = 0;
+
+      if (trimmedCursor?.startsWith('snap:')) {
+        const parsed = parseSnapshotCursor(trimmedCursor);
+        offset = parsed.offset;
+        userSnapshot = (await cache.getUserSnapshot!(viewerId, parsed.snapshotId)) ?? null;
+        if (!userSnapshot) {
+          const latestId = await cache.getUserLatestSnapshotId!(viewerId, channel);
+          if (latestId) {
+            userSnapshot = (await cache.getUserSnapshot!(viewerId, latestId)) ?? null;
+          }
+        }
+      } else {
+        const latestId = await cache.getUserLatestSnapshotId!(viewerId, channel);
+        if (latestId) {
+          userSnapshot = (await cache.getUserSnapshot!(viewerId, latestId)) ?? null;
+        }
+      }
+
+      if (!userSnapshot) {
+        const refTimeMs = Date.now();
+        const rows = await aggregateForYouRows(refTimeMs, SNAPSHOT_MAX_ITEMS, undefined, channel);
+        const candidates = await buildPersonalizedCandidates(rows);
+        const ranked = rankForYouForUser(candidates, userSignals);
+        const reasons: Record<string, string> = {};
+        for (const item of ranked) {
+          if (item.reason) reasons[item.postId] = item.reason;
+        }
+        const freshSnapshot: PersonalizedForYouSnapshot = {
+          snapshotId: crypto.randomUUID(),
+          ids: ranked.map((r) => r.postId),
+          reasons,
+        };
+        const saved = await cache.saveUserSnapshot!(viewerId, freshSnapshot, channel);
+        if (saved !== false) {
+          userSnapshot = freshSnapshot;
+        } else {
+          const pageItems = ranked.slice(offset, offset + safeLimit);
+          const posts = await hydratePostsByIds(
+            pageItems.map((r) => r.postId),
+            viewerId,
+          );
+          for (const post of posts) {
+            if (reasons[post.id]) post.feedReason = reasons[post.id];
+          }
+          const hasMore = offset + safeLimit < ranked.length;
+          const lastRow = rows[Math.min(offset + safeLimit - 1, rows.length - 1)];
+          return {
+            posts,
+            nextCursor:
+              hasMore && lastRow ? `${refTimeMs}_${lastRow.score}_${String(lastRow._id)}` : null,
+          };
+        }
+      }
+
+      const pageIds = userSnapshot.ids.slice(offset, offset + safeLimit);
+      const nextOffset = offset + safeLimit;
+      const nextCursor =
+        nextOffset < userSnapshot.ids.length ? `snap:${userSnapshot.snapshotId}:${nextOffset}` : null;
+      const posts = await hydratePostsByIds(pageIds, viewerId);
+      if (userSnapshot.reasons) {
+        for (const post of posts) {
+          const reason = userSnapshot.reasons[post.id];
+          if (reason) post.feedReason = reason;
+        }
+      }
+      return { posts, nextCursor };
+    }
+
     let snapshot: ForYouSnapshot | null = null;
     let offset = 0;
 

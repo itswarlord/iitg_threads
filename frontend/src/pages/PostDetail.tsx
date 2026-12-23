@@ -7,10 +7,17 @@ import {
   MessageCircle,
   Quote,
   Repeat2,
+  ScanEye,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AITag, PendingAIReplyDTO, PostDTO } from '@shared';
+import type {
+  AITag,
+  PendingAIReplyDTO,
+  PostDTO,
+  ProviderId,
+  ThreadContextScanDTO,
+} from '@shared';
 import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { ConfirmModal } from '../components/common/ConfirmModal';
@@ -19,10 +26,11 @@ import { RichText } from '../components/common/RichText';
 import { useToast } from '../components/common/Toast';
 import { AppShell } from '../components/layout/AppShell';
 import { GrokXRayPill } from '../components/post/GrokXRayPill';
-import { PostCard } from '../components/post/PostCard';
+import { MRI_ROLE_META, PostCard } from '../components/post/PostCard';
 import { PostComposer } from '../components/post/PostComposer';
 import { QuoteModal } from '../components/post/QuoteModal';
 import { StreamingReplyCard } from '../components/post/StreamingReplyCard';
+import { ThreadMRIBar } from '../components/post/ThreadMRIBar';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { usePostActions } from '../hooks/usePostActions';
@@ -50,6 +58,10 @@ export default function PostDetail() {
   const [nestedReplyIdsByParent, setNestedReplyIdsByParent] = useState<Record<string, string[]>>({});
   const [pendingReplies, setPendingReplies] = useState<PendingAIReplyDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mriOpen, setMriOpen] = useState(false);
+  const [mriLoading, setMriLoading] = useState(false);
+  const [mriScan, setMriScan] = useState<ThreadContextScanDTO | null>(null);
+  const [mriProvider, setMriProvider] = useState<ProviderId>('groq');
   const consumedLocationKeyRef = useRef<string | null>(null);
   const repostMenuRef = useRef<HTMLDivElement>(null);
   const replySectionRef = useRef<HTMLElement>(null);
@@ -123,6 +135,9 @@ export default function PostDetail() {
     setAncestorIds([]);
     setReplyIds([]);
     setNestedReplyIdsByParent({});
+    setMriOpen(false);
+    setMriScan(null);
+    setMriLoading(false);
 
     (async () => {
       try {
@@ -229,6 +244,39 @@ export default function PostDetail() {
     .map((rid) => postsById[rid])
     .filter((item): item is PostDTO => Boolean(item));
   const parentPost = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
+  const activeProviderScan =
+    mriOpen && mriScan
+      ? mriScan.providers[mriProvider] ?? mriScan.providers[mriScan.defaultProvider] ?? null
+      : null;
+  const focalMriRole = post && activeProviderScan ? activeProviderScan.roles[post.id] : undefined;
+  const focalMriMeta = focalMriRole ? MRI_ROLE_META[focalMriRole] : null;
+  const canInspectThread = Boolean(post && (replies.length >= 1 || post.repliesCount >= 1));
+
+  const handleToggleContextMRI = async (targetId?: string) => {
+    const resolvedTarget = targetId ?? id;
+    if (!resolvedTarget) return;
+    if (mriOpen && (!targetId || mriScan?.targetPostId === resolvedTarget)) {
+      setMriOpen(false);
+      return;
+    }
+    if (mriScan && mriScan.targetPostId === resolvedTarget) {
+      setMriOpen(true);
+      return;
+    }
+    setMriLoading(true);
+    try {
+      const scan = await apiRequest<ThreadContextScanDTO>(
+        `/api/posts/${encodeURIComponent(resolvedTarget)}/context-scan`,
+      );
+      setMriScan(scan);
+      setMriProvider(scan.defaultProvider);
+      setMriOpen(true);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to load context scan', 'error');
+    } finally {
+      setMriLoading(false);
+    }
+  };
 
   const triggerTagShortcut = (tag: AITag) => {
     setExternalInsert((prev) => ({ token: `@${tag}`, seq: (prev?.seq ?? 0) + 1 }));
@@ -295,6 +343,8 @@ export default function PostDetail() {
         <PostCard
           post={reply}
           replyingToHandle={parentHandle}
+          mriRole={activeProviderScan?.roles[reply.id]}
+          onInspectContext={() => void handleToggleContextMRI(reply.id)}
           onLike={actions.handleLike}
           onRepost={actions.handleRepost}
           onQuote={actions.handleQuote}
@@ -317,17 +367,45 @@ export default function PostDetail() {
 
   return (
     <AppShell title="Post">
-      <div className="sticky top-[57px] z-10 flex items-center gap-5 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          aria-label="Back"
-          className="rounded-full p-2 text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <h2 className="text-[20px] font-extrabold text-[#0F1419]">Post</h2>
+      <div className="sticky top-[57px] z-10 flex items-center justify-between gap-3 border-b border-[#EFF3F4] bg-white/90 px-4 py-3 backdrop-blur-md md:top-0">
+        <div className="flex items-center gap-5">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            aria-label="Back"
+            className="rounded-full p-2 text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <h2 className="text-[20px] font-extrabold text-[#0F1419]">Post</h2>
+        </div>
+
+        {canInspectThread && (
+          <button
+            type="button"
+            disabled={mriLoading}
+            aria-pressed={mriOpen}
+            onClick={() => void handleToggleContextMRI()}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+              mriOpen
+                ? 'border-[#1D9BF0] bg-[#1D9BF0]/10 text-[#1D9BF0]'
+                : 'border-[#EFF3F4] bg-[#F7F9F9] text-[#536471] hover:bg-[#EFF3F4] hover:text-[#0F1419]'
+            } disabled:opacity-50`}
+          >
+            <ScanEye className="h-3.5 w-3.5" />
+            {mriLoading ? 'Scanning…' : 'Inspect Context'}
+          </button>
+        )}
       </div>
+
+      {mriOpen && mriScan && (
+        <ThreadMRIBar
+          scan={mriScan}
+          selectedProvider={mriProvider}
+          onSelectProvider={setMriProvider}
+          onClose={() => setMriOpen(false)}
+        />
+      )}
 
       {loading && !post ? (
         <div className="space-y-3 p-4">
@@ -359,6 +437,8 @@ export default function PostDetail() {
               key={ancestor.id}
               post={ancestor}
               showThreadLine
+              mriRole={activeProviderScan?.roles[ancestor.id]}
+              onInspectContext={() => void handleToggleContextMRI(ancestor.id)}
               replyingToHandle={
                 idx > 0 && !ancestors[idx - 1].deleted
                   ? ancestors[idx - 1].author?.handle
@@ -380,7 +460,20 @@ export default function PostDetail() {
               This post was deleted
             </div>
           ) : (
-            <article className="border-b border-[#EFF3F4] px-4 py-3">
+            <article
+              className={`border-b border-[#EFF3F4] px-4 py-3 ${
+                focalMriMeta ? focalMriMeta.borderClass : ''
+              }`}
+            >
+              {focalMriMeta && (
+                <div className="mb-2">
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${focalMriMeta.pillClass}`}
+                  >
+                    {focalMriMeta.label}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
@@ -446,7 +539,13 @@ export default function PostDetail() {
                 />
               </div>
 
-              {post.aiMeta && <GrokXRayPill meta={post.aiMeta} />}
+              {post.aiMeta && (
+                <GrokXRayPill
+                  meta={post.aiMeta}
+                  inspectingContext={mriOpen && mriScan?.targetPostId === post.id}
+                  onInspectContext={() => void handleToggleContextMRI(post.id)}
+                />
+              )}
 
               {post.repostOf && (
                 <div

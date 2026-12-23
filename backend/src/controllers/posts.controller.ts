@@ -29,6 +29,7 @@ import { aiStreamBus } from '../services/llm/aiStreamBus';
 import type { ContextPostNode } from '../services/llm/context';
 import { orchestrator } from '../services/llm/orchestrator';
 import { createNotification } from '../services/notification.service';
+import { recordUserSignal } from '../services/userContext.service';
 import { parsePostText } from '../utils/parsers';
 import { normalizeIp } from '../utils/security';
 import { type SerializablePost, serializePost } from '../utils/serialize';
@@ -98,7 +99,11 @@ async function togglePostArrayField(
   userId: string,
   field: ToggleField,
   notificationType?: NotificationType,
-): Promise<{ active: boolean; count: number }> {
+): Promise<{
+  active: boolean;
+  count: number;
+  postMeta: { authorId: string; channel?: PostChannel; hashtags: string[] };
+}> {
   assertObjectId(postId);
 
   const target = await PostModel.findOne({
@@ -106,7 +111,7 @@ async function togglePostArrayField(
     deletedAt: null,
     aiStatus: { $ne: 'failed' },
   })
-    .select('_id author')
+    .select('_id author channel hashtags')
     .lean();
 
   if (!target) {
@@ -142,6 +147,11 @@ async function togglePostArrayField(
   return {
     active,
     count: Array.isArray(list) ? list.length : 0,
+    postMeta: {
+      authorId: String(target.author),
+      channel: target.channel as PostChannel | undefined,
+      hashtags: Array.isArray(target.hashtags) ? target.hashtags : [],
+    },
   };
 }
 
@@ -242,6 +252,14 @@ export async function createPost(
       invalidateTrends(),
     ]);
 
+    void recordUserSignal({
+      userId: viewerId,
+      type: 'create_post',
+      postId: String(created._id),
+      channel: (channel ?? 'general') as PostChannel,
+      hashtags: parsed.hashtags,
+    });
+
     const aiPending: PendingAIReplyDTO[] =
       parsed.aiTags.length > 0 && !req.user!.isAI
         ? await orchestrator.triggerForPost({
@@ -312,6 +330,20 @@ export async function getPostDetail(
         .lean() as unknown as Promise<SerializablePost[]>,
     ]);
 
+    if (viewerId && !focal.deletedAt && focal.aiStatus !== 'failed') {
+      const focalAuthor =
+        focal.author && typeof focal.author === 'object' ? focal.author : null;
+      void recordUserSignal({
+        userId: viewerId,
+        type: 'view',
+        postId: String(focal._id),
+        targetUserId: focalAuthor && '_id' in focalAuthor ? String(focalAuthor._id) : undefined,
+        targetHandle: focalAuthor && 'handle' in focalAuthor ? String(focalAuthor.handle) : undefined,
+        channel: focal.channel as PostChannel | undefined,
+        hashtags: Array.isArray(focal.hashtags) ? focal.hashtags : [],
+      });
+    }
+
     res.status(200).json({
       post: serializePost(focal, viewerId),
       ancestors,
@@ -359,7 +391,15 @@ export async function likePost(
 ): Promise<void> {
   try {
     const id = String(req.params.id ?? '').trim();
-    const { active, count } = await togglePostArrayField(id, req.user!.id, 'likes', 'like');
+    const { active, count, postMeta } = await togglePostArrayField(id, req.user!.id, 'likes', 'like');
+    void recordUserSignal({
+      userId: req.user!.id,
+      type: active ? 'like' : 'unlike',
+      postId: id,
+      targetUserId: postMeta.authorId,
+      channel: postMeta.channel,
+      hashtags: postMeta.hashtags,
+    });
     await Promise.all([invalidateForYouLatest(), invalidateTrends()]);
     res.status(200).json({ liked: active, likesCount: count });
   } catch (err) {
@@ -374,7 +414,20 @@ export async function repostPost(
 ): Promise<void> {
   try {
     const id = String(req.params.id ?? '').trim();
-    const { active, count } = await togglePostArrayField(id, req.user!.id, 'reposts', 'repost');
+    const { active, count, postMeta } = await togglePostArrayField(
+      id,
+      req.user!.id,
+      'reposts',
+      'repost',
+    );
+    void recordUserSignal({
+      userId: req.user!.id,
+      type: active ? 'repost' : 'unrepost',
+      postId: id,
+      targetUserId: postMeta.authorId,
+      channel: postMeta.channel,
+      hashtags: postMeta.hashtags,
+    });
     await Promise.all([invalidateForYouLatest(), invalidateTrends()]);
     res.status(200).json({ reposted: active, repostsCount: count });
   } catch (err) {
@@ -389,7 +442,15 @@ export async function bookmarkPost(
 ): Promise<void> {
   try {
     const id = String(req.params.id ?? '').trim();
-    const { active, count } = await togglePostArrayField(id, req.user!.id, 'bookmarks');
+    const { active, count, postMeta } = await togglePostArrayField(id, req.user!.id, 'bookmarks');
+    void recordUserSignal({
+      userId: req.user!.id,
+      type: active ? 'bookmark' : 'unbookmark',
+      postId: id,
+      targetUserId: postMeta.authorId,
+      channel: postMeta.channel,
+      hashtags: postMeta.hashtags,
+    });
     res.status(200).json({ bookmarked: active, bookmarksCount: count });
   } catch (err) {
     next(err);
@@ -449,6 +510,15 @@ export async function replyToPost(
       invalidations.push(invalidateTrends());
     }
     await Promise.all(invalidations);
+
+    void recordUserSignal({
+      userId: viewerId,
+      type: 'reply',
+      postId: String(reply._id),
+      targetUserId: String(parent.author),
+      channel: (parent.channel as PostChannel | undefined) ?? 'general',
+      hashtags: parsed.hashtags,
+    });
 
     const aiPending: PendingAIReplyDTO[] =
       parsed.aiTags.length > 0 && !req.user!.isAI

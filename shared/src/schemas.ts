@@ -122,6 +122,30 @@ export const testRouteSchema = z
   })
   .strict();
 
+export const updateUserContextSettingsSchema = z
+  .object({
+    personalizeFeed: z.boolean().optional(),
+    personalizeAI: z.boolean().optional(),
+    mutedKeys: z
+      .array(
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(/^(channel|tag|author):[a-z0-9_.-]{1,40}$/, 'Invalid mute key format'),
+      )
+      .max(30)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.personalizeFeed !== undefined ||
+      data.personalizeAI !== undefined ||
+      data.mutedKeys !== undefined,
+    { message: 'At least one context setting must be provided' },
+  );
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type OnboardingInput = z.infer<typeof onboardingSchema>;
@@ -130,3 +154,4 @@ export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type CreateReplyInput = z.infer<typeof createReplySchema>;
 export type MarkNotificationsReadInput = z.infer<typeof markNotificationsReadSchema>;
 export type TestRouteInput = z.infer<typeof testRouteSchema>;
+export type UpdateUserContextSettingsInput = z.infer<typeof updateUserContextSettingsSchema>;

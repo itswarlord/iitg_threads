@@ -34,6 +34,10 @@ export const CACHE_TTLS = {
   RATE_LIMIT_WINDOW_MS: 60_000,
   RATE_LIMIT_KEY_SEC: 65,
   AI_CACHE_SEC: 300,
+  USER_SIGNAL_WINDOW_SEC: 604_800,
+  USER_SIGNAL_WINDOW_MAX: 30,
+  USER_CONTEXT_LOCK_SEC: 20,
+  DEDUPE_VIEW_SEC: 1_800,
 } as const;
 
 const DEICTIC_RE =
@@ -46,6 +50,9 @@ export interface RedisLikeClient {
   ttl(key: string): Promise<number>;
   incr(key: string): Promise<number>;
   expire(key: string, seconds: number): Promise<boolean | number>;
+  lPush(key: string, element: string | string[]): Promise<number>;
+  lTrim(key: string, start: number, stop: number): Promise<string>;
+  lRange(key: string, start: number, stop: number): Promise<string[]>;
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
@@ -114,6 +121,7 @@ export function buildAICacheKey(
   modelVersion: string,
   rawContent: string,
   repostOfId?: string | null,
+  scopeHash?: string | null,
 ): string | null {
   const tagRegex = new RegExp(`@${tag}\\b`, 'gi');
   const norm = rawContent.replace(tagRegex, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -134,7 +142,10 @@ export function buildAICacheKey(
     .update(`${norm}|${quoteId || 'none'}`)
     .digest('hex');
 
-  return `ai:cache:${tag}:${modelVersion}:${hash}`;
+  const cleanScope = scopeHash?.trim();
+  return cleanScope
+    ? `ai:cache:${tag}:${modelVersion}:${cleanScope}:${hash}`
+    : `ai:cache:${tag}:${modelVersion}:${hash}`;
 }
 
 export function createCacheService(provider: CacheClientProvider) {
@@ -253,12 +264,87 @@ export function createCacheService(provider: CacheClientProvider) {
       return true;
     }, false);
 
+  const forYouEpochKey = (channel?: PostChannel | 'all'): string =>
+    `feed:foryou:epoch:${!channel || channel === 'all' ? 'all' : channel}`;
+
+  const getForYouEpoch = async (channel?: PostChannel | 'all'): Promise<number> =>
+    withRedis(async (client) => {
+      const raw = await client.get(forYouEpochKey(channel));
+      const parsed = raw ? Number.parseInt(raw, 10) : 0;
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    }, 0);
+
+  const bumpForYouEpoch = async (channel?: PostChannel | 'all'): Promise<number> =>
+    withRedis(async (client) => client.incr(forYouEpochKey(channel)), 0);
+
+  const userForYouEpochKey = (userId: string): string => `feed:foryou:u:${userId}:uepoch`;
+
+  const getUserForYouEpoch = async (userId: string): Promise<number> =>
+    withRedis(async (client) => {
+      const raw = await client.get(userForYouEpochKey(userId));
+      const parsed = raw ? Number.parseInt(raw, 10) : 0;
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    }, 0);
+
+  const getUserForYouLatestSnapshotId = async (
+    userId: string,
+    channel: PostChannel | 'all' = 'all',
+    epoch?: number,
+  ): Promise<string | null> =>
+    withRedis(async (client) => {
+      const resolvedEpoch = epoch ?? (await getUserForYouEpoch(userId) >= 0 ? await getForYouEpoch(channel) : 0);
+      const uEpoch = await getUserForYouEpoch(userId);
+      const ch = !channel || channel === 'all' ? 'all' : channel;
+      return client.get(`feed:foryou:u:${userId}:${ch}:e${resolvedEpoch}:ue${uEpoch}:latest`);
+    }, null);
+
+  const getUserForYouSnapshot = async (
+    userId: string,
+    snapshotId: string,
+  ): Promise<ForYouSnapshot | null> =>
+    getJson<ForYouSnapshot>(`feed:foryou:u:${userId}:snapshot:${snapshotId}`);
+
+  const saveUserForYouSnapshot = async (
+    userId: string,
+    snapshot: ForYouSnapshot,
+    channel: PostChannel | 'all' = 'all',
+    epoch?: number,
+  ): Promise<boolean> =>
+    withRedis(async (client) => {
+      const resolvedEpoch = epoch ?? (await getForYouEpoch(channel));
+      const uEpoch = await getUserForYouEpoch(userId);
+      const ch = !channel || channel === 'all' ? 'all' : channel;
+      const latestKey = `feed:foryou:u:${userId}:${ch}:e${resolvedEpoch}:ue${uEpoch}:latest`;
+      await client.set(
+        `feed:foryou:u:${userId}:snapshot:${snapshot.snapshotId}`,
+        JSON.stringify(snapshot),
+        { EX: CACHE_TTLS.FORYOU_SNAPSHOT_SEC },
+      );
+      await client.set(latestKey, snapshot.snapshotId, {
+        EX: CACHE_TTLS.FORYOU_LATEST_SEC,
+      });
+      return true;
+    }, false);
+
+  const invalidateUserForYouLatest = async (userId: string): Promise<void> => {
+    await withRedis(async (client) => {
+      await client.incr(userForYouEpochKey(userId));
+      return true;
+    }, false);
+  };
+
   // Only clears latest pointer(s) so active snap:<id>:<offset> paginators remain immutable
   const invalidateForYouLatest = async (channel?: PostChannel): Promise<void> => {
     const keys = channel
       ? Array.from(new Set(['feed:foryou:latest', forYouLatestKey(channel)]))
       : ['feed:foryou:latest', ...POST_CHANNELS.map((ch) => forYouLatestKey(ch))];
-    await Promise.all(keys.map((key) => delKey(key, key)));
+    const epochChannels: Array<PostChannel | 'all'> = channel
+      ? Array.from(new Set<'all' | PostChannel>(['all', channel]))
+      : ['all', ...POST_CHANNELS];
+    await Promise.all([
+      ...keys.map((key) => delKey(key, key)),
+      ...epochChannels.map((ch) => bumpForYouEpoch(ch)),
+    ]);
   };
 
   // --- Trends & News ---
@@ -467,6 +553,46 @@ export function createCacheService(provider: CacheClientProvider) {
     ttlSec: number = CACHE_TTLS.RETRY_COOLDOWN_SEC,
   ): Promise<boolean> => acquireDedupeLock(`retry:cooldown:${postId}`, ttlSec);
 
+  // --- User Context Sliding Window, Locks & View Dedupe ---
+  const userSignalStreamKey = (userId: string): string => `user:ctx:stream:${userId}`;
+
+  const pushUserSignal = async (userId: string, eventJson: string): Promise<boolean> =>
+    withRedis(async (client) => {
+      const key = userSignalStreamKey(userId);
+      await client.lPush(key, eventJson);
+      await client.lTrim(key, 0, CACHE_TTLS.USER_SIGNAL_WINDOW_MAX - 1);
+      await client.expire(key, CACHE_TTLS.USER_SIGNAL_WINDOW_SEC);
+      return true;
+    }, false);
+
+  const getUserSignals = async (userId: string): Promise<string[] | null> =>
+    withRedis<string[] | null>(async (client) => {
+      const items = await client.lRange(
+        userSignalStreamKey(userId),
+        0,
+        CACHE_TTLS.USER_SIGNAL_WINDOW_MAX - 1,
+      );
+      return items.length > 0 ? items : null;
+    }, null);
+
+  const clearUserSignals = async (userId: string): Promise<void> => {
+    await delKey(userSignalStreamKey(userId), userSignalStreamKey(userId));
+  };
+
+  const acquireUserContextLock = async (
+    userId: string,
+    ttlSec: number = CACHE_TTLS.USER_CONTEXT_LOCK_SEC,
+  ): Promise<boolean> => acquireDedupeLock(`lock:userctx:${userId}`, ttlSec);
+
+  const releaseUserContextLock = async (userId: string): Promise<void> => {
+    const key = `lock:userctx:${userId}`;
+    fallbackExpiryLocks.delete(key);
+    await delKey(key);
+  };
+
+  const acquireViewSignalDedupe = async (userId: string, postId: string): Promise<boolean> =>
+    acquireDedupeLock(`dedupe:view:${userId}:${postId}`, CACHE_TTLS.DEDUPE_VIEW_SEC);
+
   // --- ZSET Sliding-Window Rate Limiter (atomic via Lua; in-memory fallback when Redis is down) ---
   const checkAndRecordRateLimit = async (
     key: string,
@@ -522,11 +648,18 @@ export function createCacheService(provider: CacheClientProvider) {
     await setJson(key, value, CACHE_TTLS.AI_CACHE_SEC);
   };
 
-  const getForYouFeedCacheAdapter = (): ForYouFeedCacheAdapter => ({
-    getLatestSnapshotId: getForYouLatestSnapshotId,
-    getSnapshot: getForYouSnapshot,
-    saveSnapshot: saveForYouSnapshot,
-  });
+  const getForYouFeedCacheAdapter = (): ForYouFeedCacheAdapter => {
+    const adapter = {
+      getLatestSnapshotId: getForYouLatestSnapshotId,
+      getSnapshot: getForYouSnapshot,
+      saveSnapshot: saveForYouSnapshot,
+      getForYouEpoch: async () => String(await getForYouEpoch()),
+      getUserLatestSnapshotId: getUserForYouLatestSnapshotId,
+      getUserSnapshot: getUserForYouSnapshot,
+      saveUserSnapshot: saveUserForYouSnapshot,
+    };
+    return adapter;
+  };
 
   return {
     buildAICacheKey,
@@ -534,6 +667,19 @@ export function createCacheService(provider: CacheClientProvider) {
     getForYouSnapshot,
     saveForYouSnapshot,
     invalidateForYouLatest,
+    getForYouEpoch,
+    bumpForYouEpoch,
+    getUserForYouEpoch,
+    getUserForYouLatestSnapshotId,
+    getUserForYouSnapshot,
+    saveUserForYouSnapshot,
+    invalidateUserForYouLatest,
+    pushUserSignal,
+    getUserSignals,
+    clearUserSignals,
+    acquireUserContextLock,
+    releaseUserContextLock,
+    acquireViewSignalDedupe,
     getCachedTrends,
     setCachedTrends,
     invalidateTrends,
@@ -570,6 +716,19 @@ export const {
   getForYouSnapshot,
   saveForYouSnapshot,
   invalidateForYouLatest,
+  getForYouEpoch,
+  bumpForYouEpoch,
+  getUserForYouEpoch,
+  getUserForYouLatestSnapshotId,
+  getUserForYouSnapshot,
+  saveUserForYouSnapshot,
+  invalidateUserForYouLatest,
+  pushUserSignal,
+  getUserSignals,
+  clearUserSignals,
+  acquireUserContextLock,
+  releaseUserContextLock,
+  acquireViewSignalDedupe,
   getCachedTrends,
   setCachedTrends,
   invalidateTrends,

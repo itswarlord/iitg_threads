@@ -33,6 +33,7 @@ import {
 } from './services/cache.service';
 import { setForYouFeedCacheAdapter } from './services/feed.service';
 import { setOrchestratorDeps } from './services/llm/orchestrator';
+import { getUserContextSnippet, recordAISignal } from './services/userContext.service';
 
 setForYouFeedCacheAdapter(getForYouFeedCacheAdapter());
 
@@ -59,16 +60,18 @@ setOrchestratorDeps({
     if (!opts.countsTowardCircuit) return;
     await recordProviderFailure(provider, opts.immediateOpen);
   },
-  getCachedReply: async ({ tag, modelVersion, content, parentPostId, repostOfId }) => {
+  getCachedReply: async ({ tag, modelVersion, content, parentPostId, repostOfId, scopeHash }) => {
     if (parentPostId !== null) return null;
-    const key = buildAICacheKey(tag, modelVersion, content, repostOfId);
+    const key = buildAICacheKey(tag, modelVersion, content, repostOfId, scopeHash);
     return key ? getCachedAIReply(key) : null;
   },
-  setCachedReply: async ({ tag, modelVersion, content, parentPostId, repostOfId, value }) => {
+  setCachedReply: async ({ tag, modelVersion, content, parentPostId, repostOfId, scopeHash, value }) => {
     if (parentPostId !== null) return;
-    const key = buildAICacheKey(tag, modelVersion, content, repostOfId);
+    const key = buildAICacheKey(tag, modelVersion, content, repostOfId, scopeHash);
     if (key) await setCachedAIReply(key, value);
   },
+  getUserContextSnippet,
+  recordAISignal,
   checkUserCacheLimit: async (userId) =>
     (await checkAndRecordRateLimit(`ratelimit:ai_cache:${userId}`, env.AI_RATE_LIMIT_CACHE_PER_MIN))
       .allowed,

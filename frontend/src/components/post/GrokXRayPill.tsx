@@ -1,12 +1,18 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
+import { ChevronDown, ChevronUp, Cpu, ScanEye, Sparkles } from 'lucide-react';
 import type { AIMessageMetaDTO } from '@shared';
 
 interface GrokXRayPillProps {
   meta: AIMessageMetaDTO;
+  onInspectContext?: () => void;
+  inspectingContext?: boolean;
 }
 
-export function GrokXRayPill({ meta }: GrokXRayPillProps) {
+export function GrokXRayPill({
+  meta,
+  onInspectContext,
+  inspectingContext = false,
+}: GrokXRayPillProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -14,36 +20,60 @@ export function GrokXRayPill({ meta }: GrokXRayPillProps) {
       className="mt-2"
       onClick={(e) => e.stopPropagation()}
     >
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="inline-flex items-center gap-1.5 rounded-full border border-[#EFF3F4] bg-[#F7F9F9] px-2.5 py-1 text-[12px] font-medium text-[#536471] transition-colors hover:bg-[#EFF3F4] hover:text-[#0F1419]"
-      >
-        <Cpu className="h-3.5 w-3.5 text-[#1D9BF0]" />
-        <span className="font-semibold text-[#0F1419]">
-          {meta.providerUsed}/{meta.modelUsed}
-        </span>
-        <span>·</span>
-        <span>{meta.category}</span>
-        <span>·</span>
-        <span>{meta.latencyMs}ms</span>
-        {meta.cacheHit && (
-          <span className="rounded-full bg-[#00BA7C]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#008A5C]">
-            cache
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#EFF3F4] bg-[#F7F9F9] px-2.5 py-1 text-[12px] font-medium text-[#536471] transition-colors hover:bg-[#EFF3F4] hover:text-[#0F1419]"
+        >
+          <Cpu className="h-3.5 w-3.5 text-[#1D9BF0]" />
+          <span className="font-semibold text-[#0F1419]">
+            {meta.providerUsed}/{meta.modelUsed}
           </span>
+          <span>·</span>
+          <span>{meta.category}</span>
+          <span>·</span>
+          <span>{meta.latencyMs}ms</span>
+          {meta.cacheHit && (
+            <span className="rounded-full bg-[#00BA7C]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#008A5C]">
+              cache
+            </span>
+          )}
+          {meta.fallbackUsed && (
+            <span className="rounded-full bg-[#F59E0B]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#B45309]">
+              fallback
+            </span>
+          )}
+          {meta.userContextApplied && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+              <Sparkles className="h-2.5 w-2.5" />
+              Personalized
+            </span>
+          )}
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        {onInspectContext && (
+          <button
+            type="button"
+            onClick={onInspectContext}
+            aria-pressed={inspectingContext}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+              inspectingContext
+                ? 'border-[#1D9BF0] bg-[#1D9BF0]/10 text-[#1D9BF0]'
+                : 'border-[#EFF3F4] bg-white text-[#536471] hover:bg-[#EFF3F4] hover:text-[#0F1419]'
+            }`}
+          >
+            <ScanEye className="h-3.5 w-3.5" />
+            Inspect Context
+          </button>
         )}
-        {meta.fallbackUsed && (
-          <span className="rounded-full bg-[#F59E0B]/15 px-1.5 py-0.5 text-[11px] font-semibold text-[#B45309]">
-            fallback
-          </span>
-        )}
-        {expanded ? (
-          <ChevronUp className="h-3.5 w-3.5" />
-        ) : (
-          <ChevronDown className="h-3.5 w-3.5" />
-        )}
-      </button>
+      </div>
 
       {expanded && (
         <div className="mt-2 rounded-xl border border-[#EFF3F4] bg-[#F7F9F9] p-3 text-[12px] text-[#536471]">
@@ -91,6 +121,16 @@ export function GrokXRayPill({ meta }: GrokXRayPillProps) {
               <span className="text-[#536471]">Latency:</span>{' '}
               <span className="font-medium text-[#0F1419]">{meta.latencyMs}ms</span>
             </div>
+            {meta.userContextApplied && (
+              <div>
+                <span className="text-[#536471]">User context:</span>{' '}
+                <span className="font-medium text-[#0F1419]">
+                  {typeof meta.userContextChars === 'number'
+                    ? `${meta.userContextChars} chars`
+                    : 'Applied'}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}
