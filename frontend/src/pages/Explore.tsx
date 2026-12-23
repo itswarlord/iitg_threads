@@ -284,8 +284,15 @@ export default function Explore() {
                   className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[#F7F9F9]"
                 >
                   <div>
-                    <div className="text-[12px] text-[#536471]">
-                      {idx + 1} · {trend.category}
+                    <div className="flex items-center gap-1.5 text-[12px] text-[#536471]">
+                      <span>
+                        {idx + 1} · {trend.category}
+                      </span>
+                      {trend.personalized && (
+                        <span className="rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#1D9BF0]">
+                          For you
+                        </span>
+                      )}
                     </div>
                     <div className="text-[15px] font-bold text-[#0F1419]">#{trend.tag}</div>
                   </div>

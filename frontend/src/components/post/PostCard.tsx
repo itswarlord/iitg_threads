@@ -8,9 +8,15 @@ import {
   MessageCircle,
   Quote,
   Repeat2,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
-import { CHANNEL_META, type PostChannel, type PostDTO } from '@shared';
+import {
+  CHANNEL_META,
+  type ContextScanRole,
+  type PostChannel,
+  type PostDTO,
+} from '@shared';
 import { AvatarBadge } from '../common/AvatarBadge';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { RichText } from '../common/RichText';
@@ -18,11 +24,54 @@ import { formatCount, formatRelativeTime, formatUserFlair } from '../../utils/fo
 import { FailedReplyCard } from './FailedReplyCard';
 import { GrokXRayPill } from './GrokXRayPill';
 
+export const MRI_ROLE_META: Record<
+  ContextScanRole,
+  { label: string; borderClass: string; pillClass: string }
+> = {
+  root: {
+    label: 'Pinned Root',
+    borderClass: 'border-l-4 border-l-[#1D9BF0]',
+    pillClass: 'bg-[#1D9BF0]/10 text-[#1D9BF0]',
+  },
+  quote: {
+    label: 'Quote',
+    borderClass: 'border-l-4 border-l-[#1D9BF0]',
+    pillClass: 'bg-[#1D9BF0]/10 text-[#1D9BF0]',
+  },
+  checkpoint: {
+    label: 'Checkpoint',
+    borderClass: 'border-l-4 border-l-[#D97706]',
+    pillClass: 'bg-[#D97706]/15 text-[#D97706]',
+  },
+  tier1: {
+    label: 'Tier 1 Live',
+    borderClass: 'border-l-4 border-l-[#00BA7C]',
+    pillClass: 'bg-[#00BA7C]/15 text-[#00BA7C]',
+  },
+  sibling: {
+    label: 'Sibling Peek',
+    borderClass: 'border-l-4 border-dashed border-l-[#536471]',
+    pillClass: 'bg-[#EFF3F4] text-[#536471]',
+  },
+  trigger: {
+    label: 'Trigger',
+    borderClass: 'border-l-4 border-l-[#0F1419]',
+    pillClass: 'bg-[#0F1419] text-white',
+  },
+  dropped: {
+    label: 'Outside Budget',
+    borderClass: 'opacity-55',
+    pillClass: 'bg-[#EFF3F4] text-[#536471]',
+  },
+};
+
 interface PostCardProps {
   post: PostDTO;
   focused?: boolean;
   showThreadLine?: boolean;
   replyingToHandle?: string;
+  mriRole?: ContextScanRole;
+  onInspectContext?: () => void;
   onLike?: (postId: string) => void;
   onRepost?: (postId: string) => void;
   onQuote?: (post: PostDTO) => void;
@@ -40,6 +89,8 @@ export function PostCard({
   focused = false,
   showThreadLine = false,
   replyingToHandle,
+  mriRole,
+  onInspectContext,
   onLike,
   onRepost,
   onQuote,
@@ -104,6 +155,8 @@ export function PostCard({
     onNavigate?.(post.id);
   };
 
+  const mriMeta = mriRole ? MRI_ROLE_META[mriRole] : null;
+
   return (
     <>
       <article
@@ -112,7 +165,7 @@ export function PostCard({
           showThreadLine ? '' : 'border-b border-[#EFF3F4]'
         } ${onNavigate ? 'cursor-pointer hover:bg-[#F7F9F9]/80' : ''} ${
           focused ? 'bg-[#F7F9F9] ring-2 ring-inset ring-[#1D9BF0]/45' : ''
-        }`}
+        } ${mriMeta ? mriMeta.borderClass : ''}`}
       >
         <div className="flex flex-col items-center">
           <button
@@ -129,6 +182,23 @@ export function PostCard({
         </div>
 
         <div className="min-w-0 flex-1">
+          {(post.feedReason || mriMeta) && (
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-[#536471]">
+              {post.feedReason && (
+                <span className="inline-flex items-center gap-1 font-medium text-[#536471]">
+                  <Sparkles className="h-3 w-3 shrink-0 text-[#1D9BF0]" />
+                  <span>{post.feedReason}</span>
+                </span>
+              )}
+              {mriMeta && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${mriMeta.pillClass}`}
+                >
+                  {mriMeta.label}
+                </span>
+              )}
+            </div>
+          )}
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[15px] leading-tight">
               <button
@@ -227,7 +297,9 @@ export function PostCard({
             />
           </div>
 
-          {post.aiMeta && <GrokXRayPill meta={post.aiMeta} />}
+          {post.aiMeta && (
+            <GrokXRayPill meta={post.aiMeta} onInspectContext={onInspectContext} />
+          )}
 
           {post.repostOf && (
             <div

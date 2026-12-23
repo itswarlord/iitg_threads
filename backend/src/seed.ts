@@ -7,6 +7,10 @@ import { AIMessageMetaModel } from './models/AIMessageMeta';
 import { NotificationModel } from './models/Notification';
 import { PostModel } from './models/Post';
 import { UserModel } from './models/User';
+import { UserContextProfileModel } from './models/UserContextProfile';
+import { UserGraphEdgeModel } from './models/UserGraphEdge';
+import { UserSignalEventModel } from './models/UserSignalEvent';
+import { SIGNAL_WEIGHTS, buildOwnerScopedEdgeKey } from './services/userContext.service';
 import { logger } from './utils/logger';
 import { parsePostText } from './utils/parsers';
 
@@ -1078,6 +1082,217 @@ export async function runSeed(): Promise<void> {
         { $setOnInsert: { read: false } },
         { upsert: true },
       );
+    }
+
+    // Seed rich 3-tier User Context MRI data idempotently for @iitg_dev
+    if (iitgId) {
+      const iitgIdStr = String(iitgId);
+      const codingClubId = userMap.get('coding_club');
+      const acadOfficeId = userMap.get('acad_office');
+      const existingSignalCount = await UserSignalEventModel.countDocuments({ userId: iitgId });
+
+      if (existingSignalCount === 0) {
+        const now = Date.now();
+        const seedSignals = [
+          {
+            userId: iitgId,
+            type: 'create_post' as const,
+            weight: SIGNAL_WEIGHTS.create_post,
+            postId: dormPostId ?? undefined,
+            channel: 'academics' as const,
+            hashtags: ['dsa', 'midsems', 'iitg'],
+            createdAt: new Date(now - 10 * 60_000),
+          },
+          {
+            userId: iitgId,
+            type: 'ai_prompt' as const,
+            weight: SIGNAL_WEIGHTS.ai_prompt,
+            postId: grokReplyId ?? undefined,
+            aiCategory: 'coding' as const,
+            aiTag: 'grok' as const,
+            createdAt: new Date(now - 25 * 60_000),
+          },
+          {
+            userId: iitgId,
+            type: 'like' as const,
+            weight: SIGNAL_WEIGHTS.like,
+            targetUserId: codingClubId ?? undefined,
+            targetHandle: codingClubId ? 'coding_club' : undefined,
+            channel: 'clubs' as const,
+            hashtags: ['codefest', 'hackathon'],
+            createdAt: new Date(now - 45 * 60_000),
+          },
+          {
+            userId: iitgId,
+            type: 'bookmark' as const,
+            weight: SIGNAL_WEIGHTS.bookmark,
+            targetUserId: acadOfficeId ?? undefined,
+            targetHandle: acadOfficeId ? 'acad_office' : undefined,
+            channel: 'academics' as const,
+            hashtags: ['academics', 'winter2027'],
+            createdAt: new Date(now - 90 * 60_000),
+          },
+          {
+            userId: iitgId,
+            type: 'follow' as const,
+            weight: SIGNAL_WEIGHTS.follow,
+            targetUserId: priyaId ?? undefined,
+            targetHandle: priyaId ? 'priya_ece' : undefined,
+            createdAt: new Date(now - 120 * 60_000),
+          },
+          {
+            userId: iitgId,
+            type: 'search' as const,
+            weight: SIGNAL_WEIGHTS.search,
+            query: '#placements',
+            channel: 'placements' as const,
+            hashtags: ['placements'],
+            createdAt: new Date(now - 180 * 60_000),
+          },
+        ];
+        await UserSignalEventModel.insertMany(seedSignals);
+      }
+
+      const seedProfileMarkdown = [
+        '# Context Dossier — @iitg_dev',
+        '- **Campus Focus:** CSE · Kapili · 3rd Year',
+        '- **Top Channels:** #academics, #placements, #clubs',
+        '- **Active Topics:** #dsa, #codefest, #hackathon, #placements, #iitg',
+        '- **AI Usage:** Prefers concise `coding` & `reasoning` answers via @grok and @groq.',
+        '',
+        '## Recent Thread Themes',
+        '- Comparing graph & DP prep strategies for upcoming midsems and internship OAs.',
+        '- Exploring Codefest hackathon ideas with @coding_club.',
+      ].join('\n');
+
+      await UserContextProfileModel.updateOne(
+        { userId: iitgId },
+        {
+          $setOnInsert: {
+            personalizeFeed: true,
+            personalizeAI: true,
+            mutedKeys: [],
+            topChannels: [
+              { key: 'academics', label: 'academics', score: 9.8, rawWeight: 10, prior: false },
+              { key: 'placements', label: 'placements', score: 5.4, rawWeight: 6, prior: false },
+              { key: 'clubs', label: 'clubs', score: 4.1, rawWeight: 4, prior: false },
+            ],
+            topHashtags: [
+              { key: 'dsa', label: 'dsa', score: 7.5, rawWeight: 8, prior: false },
+              { key: 'codefest', label: 'codefest', score: 5.2, rawWeight: 5, prior: false },
+              { key: 'placements', label: 'placements', score: 4.8, rawWeight: 5, prior: false },
+              { key: 'hackathon', label: 'hackathon', score: 3.9, rawWeight: 4, prior: false },
+            ],
+            topAuthors: [
+              ...(codingClubId ? [{ userId: codingClubId, handle: 'coding_club', score: 6.2 }] : []),
+              ...(acadOfficeId ? [{ userId: acadOfficeId, handle: 'acad_office', score: 5.0 }] : []),
+              ...(priyaId ? [{ userId: priyaId, handle: 'priya_ece', score: 4.5 }] : []),
+            ],
+            aiCategories: [
+              { key: 'coding', label: 'coding', score: 4.0, rawWeight: 4, prior: false },
+              { key: 'reasoning', label: 'reasoning', score: 2.5, rawWeight: 3, prior: false },
+            ],
+            profileMarkdown: seedProfileMarkdown,
+            dossierMode: 'fallback',
+            dossierUpdatedAt: new Date(),
+            signalsUpdatedAt: new Date(),
+            pendingEventsSinceProcess: 0,
+            pendingEventsSinceDossier: 0,
+            usedPrior: false,
+          },
+        },
+        { upsert: true },
+      );
+
+      const seedEdges = [
+        {
+          srcType: 'user' as const,
+          srcKey: iitgIdStr,
+          edgeType: 'engages_channel' as const,
+          dstType: 'channel' as const,
+          dstKey: 'academics',
+          dstLabel: '#academics',
+          weight: 9.8,
+          evidenceCount: 4,
+        },
+        {
+          srcType: 'user' as const,
+          srcKey: iitgIdStr,
+          edgeType: 'engages_channel' as const,
+          dstType: 'channel' as const,
+          dstKey: 'placements',
+          dstLabel: '#placements',
+          weight: 5.4,
+          evidenceCount: 2,
+        },
+        {
+          srcType: 'user' as const,
+          srcKey: iitgIdStr,
+          edgeType: 'engages_tag' as const,
+          dstType: 'tag' as const,
+          dstKey: 'dsa',
+          dstLabel: '#dsa',
+          weight: 7.5,
+          evidenceCount: 3,
+        },
+        {
+          srcType: 'user' as const,
+          srcKey: iitgIdStr,
+          edgeType: 'engages_tag' as const,
+          dstType: 'tag' as const,
+          dstKey: 'codefest',
+          dstLabel: '#codefest',
+          weight: 5.2,
+          evidenceCount: 2,
+        },
+        ...(codingClubId
+          ? [
+              {
+                srcType: 'user' as const,
+                srcKey: iitgIdStr,
+                edgeType: 'engages_author' as const,
+                dstType: 'author' as const,
+                dstKey: 'coding_club',
+                dstLabel: '@coding_club',
+                weight: 6.2,
+                evidenceCount: 2,
+              },
+            ]
+          : []),
+        {
+          srcType: 'tag' as const,
+          srcKey: 'codefest',
+          edgeType: 'co_occurs_tag' as const,
+          dstType: 'tag' as const,
+          dstKey: 'hackathon',
+          dstLabel: '#hackathon',
+          weight: 3.1,
+          evidenceCount: 2,
+        },
+      ];
+
+      for (const edge of seedEdges) {
+        const edgeKey = buildOwnerScopedEdgeKey(
+          iitgIdStr,
+          edge.srcType,
+          edge.srcKey,
+          edge.edgeType,
+          edge.dstType,
+          edge.dstKey,
+        );
+        await UserGraphEdgeModel.updateOne(
+          { edgeKey },
+          {
+            $setOnInsert: {
+              edgeKey,
+              ownerUserId: iitgId,
+              ...edge,
+              lastSeenAt: new Date(),
+            },
+          },
+          { upsert: true },
+        );
+      }
     }
 
     const [totalUsers, totalPosts, totalMeta, totalNotifications] = await Promise.all([

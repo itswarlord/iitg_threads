@@ -13,6 +13,7 @@ import { PostModel } from '../models/Post';
 import { UserModel } from '../models/User';
 import { getCachedTrends, setCachedTrends } from '../services/cache.service';
 import { POST_POPULATE_PATHS } from '../services/feed.service';
+import { getUserProfileSignals, recordUserSignal } from '../services/userContext.service';
 import { logger } from '../utils/logger';
 import { escapeRegex } from '../utils/security';
 import {
@@ -200,9 +201,48 @@ export async function search(
       posts = postDocs.map((doc) => serializePost(doc, viewerId));
     }
 
+    if (viewerId && rawQ) {
+      const searchTag = rawQ.startsWith('#') ? rawQ.slice(1).trim().toLowerCase() : '';
+      void recordUserSignal({
+        userId: viewerId,
+        type: 'search',
+        query: rawQ,
+        channel: channel !== 'all' ? channel : undefined,
+        hashtags: searchTag ? [searchTag] : [],
+      });
+    }
+
     res.status(200).json({ users, posts });
   } catch (err) {
     next(err);
+  }
+}
+
+async function personalizeTrendsForViewer(
+  trends: TrendDTO[],
+  viewerId?: string,
+): Promise<TrendDTO[]> {
+  if (!viewerId || trends.length === 0) return trends;
+  try {
+    const signals = await getUserProfileSignals(viewerId);
+    if (!signals.personalizeFeed) return trends;
+    const mutedTags = new Set(
+      signals.mutedKeys.filter((k) => k.startsWith('tag:')).map((k) => k.slice(4)),
+    );
+    return trends
+      .filter((t) => !mutedTags.has(t.tag.toLowerCase()))
+      .map((t) => {
+        const tagScore = signals.tagScores[t.tag.toLowerCase()] ?? 0;
+        return tagScore > 0 ? { ...t, personalized: true } : t;
+      })
+      .sort((a, b) => {
+        const aBoost = (a.personalized ? 1 : 0) + (signals.tagScores[a.tag.toLowerCase()] ?? 0);
+        const bBoost = (b.personalized ? 1 : 0) + (signals.tagScores[b.tag.toLowerCase()] ?? 0);
+        if (a.personalized !== b.personalized) return bBoost - aBoost;
+        return b.count - a.count;
+      });
+  } catch {
+    return trends;
   }
 }
 
@@ -216,12 +256,14 @@ export async function getTrends(
     const limit = Number.isFinite(rawLimit)
       ? Math.min(20, Math.max(1, Math.trunc(rawLimit)))
       : 8;
+    const viewerId = req.user?.id;
 
     const cached = await getCachedTrends();
     if (cached) {
       logger.info('[CACHE HIT]', 'trends:top');
+      const finalTrends = await personalizeTrendsForViewer(cached.trends, viewerId);
       res.status(200).json({
-        trends: cached.trends.slice(0, limit),
+        trends: finalTrends.slice(0, limit),
         news: cached.news.slice(0, Math.min(5, limit)),
       });
       return;
@@ -297,8 +339,9 @@ export async function getTrends(
 
     await setCachedTrends({ trends, news: scoredNews });
 
+    const finalTrends = await personalizeTrendsForViewer(trends, viewerId);
     res.status(200).json({
-      trends: trends.slice(0, limit),
+      trends: finalTrends.slice(0, limit),
       news: scoredNews.slice(0, Math.min(5, limit)),
     });
   } catch (err) {

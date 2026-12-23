@@ -74,6 +74,10 @@ const envSchema = z.object({
     emptyToUndefined,
     z.coerce.number().int().positive().default(6),
   ),
+  USER_DOSSIER_MAX_PER_MIN: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(6),
+  ),
 });
 
 const parsed = envSchema.safeParse(process.env);

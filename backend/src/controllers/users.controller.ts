@@ -12,6 +12,7 @@ import {
 } from '../services/cache.service';
 import { POST_POPULATE_PATHS } from '../services/feed.service';
 import { createNotification } from '../services/notification.service';
+import { getUserProfileSignals, recordUserSignal } from '../services/userContext.service';
 import { logger } from '../utils/logger';
 import { serializePost, serializeUser } from '../utils/serialize';
 
@@ -160,24 +161,41 @@ export async function suggestions(req: Request, res: Response, next: NextFunctio
     const rawLimit = Number(req.query.limit);
     const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, Math.trunc(rawLimit))) : 5;
 
-    const viewer = await UserModel.findById(viewerId).select('following').lean();
+    const viewer = await UserModel.findById(viewerId)
+      .select('following branch hostel')
+      .lean();
     if (!viewer) {
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
     }
 
-    const candidates = await UserModel.find({
-      _id: { $ne: viewer._id, $nin: viewer.following },
-      $or: [{ onboarded: true }, { isAI: true }],
-    })
-      .sort({ isAI: -1, createdAt: -1 })
-      .limit(30)
-      .lean();
+    const [candidates, signals] = await Promise.all([
+      UserModel.find({
+        _id: { $ne: viewer._id, $nin: viewer.following },
+        $or: [{ onboarded: true }, { isAI: true }],
+      })
+        .sort({ isAI: -1, createdAt: -1 })
+        .limit(30)
+        .lean(),
+      getUserProfileSignals(viewerId),
+    ]);
 
-    candidates.sort((a, b) => {
-      const followerDiff = (b.followers?.length ?? 0) - (a.followers?.length ?? 0);
-      if (followerDiff !== 0) return followerDiff;
-      return Number(Boolean(b.isAI)) - Number(Boolean(a.isAI));
-    });
+    const mutedAuthors = new Set(
+      signals.mutedKeys.filter((k) => k.startsWith('author:')).map((k) => k.slice(7)),
+    );
+
+    const scoreCandidate = (u: (typeof candidates)[number]): number => {
+      const base = (u.followers?.length ?? 0) + (u.isAI ? 0.5 : 0);
+      if (!signals.personalizeFeed) return base;
+      const handleKey = (u.handle ?? '').toLowerCase();
+      if (mutedAuthors.has(handleKey)) return -1000;
+      const graphBoost =
+        (signals.authorScores[String(u._id)] ?? signals.authorScores[handleKey] ?? 0) * 4;
+      const branchBoost = viewer.branch && u.branch === viewer.branch ? 2 : 0;
+      const hostelBoost = viewer.hostel && u.hostel === viewer.hostel ? 1 : 0;
+      return base + graphBoost + branchBoost + hostelBoost;
+    };
+
+    candidates.sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
 
     const selected = candidates.slice(0, limit);
     const countMap = await countPostsByAuthorIds(selected.map((u) => u._id));
@@ -356,6 +374,12 @@ export async function followToggle(
     }
 
     const updatedTarget = await UserModel.findById(targetId).select('handle followers').lean();
+    void recordUserSignal({
+      userId: viewerId,
+      type: following ? 'follow' : 'unfollow',
+      targetUserId: targetId,
+      targetHandle: updatedTarget?.handle,
+    });
     await Promise.all([
       invalidateProfile(req.user!.handle),
       updatedTarget?.handle ? invalidateProfile(updatedTarget.handle) : Promise.resolve(),

@@ -17,6 +17,7 @@ import { useToast } from '../components/common/Toast';
 import { AppShell } from '../components/layout/AppShell';
 import { PostCard } from '../components/post/PostCard';
 import { QuoteModal } from '../components/post/QuoteModal';
+import { AlgorithmMRITab } from '../components/profile/AlgorithmMRITab';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
@@ -30,7 +31,7 @@ export default function Profile() {
   const { showToast } = useToast();
   const actions = usePostActions();
 
-  const [tab, setTab] = useState<'posts' | 'replies' | 'likes'>('posts');
+  const [tab, setTab] = useState<'posts' | 'replies' | 'likes' | 'algorithm'>('posts');
   const [profileUser, setProfileUser] = useState<UserDTO | null>(null);
   const [postIds, setPostIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,6 +72,9 @@ export default function Profile() {
       setProfileUser(null);
       setPostIds([]);
       setEditOpen(false);
+      setTab((prev) => (prev === 'algorithm' ? 'posts' : prev));
+    } else if (tab === 'algorithm') {
+      return;
     } else if (skipTabFetchRef.current === tab) {
       skipTabFetchRef.current = null;
       return;
@@ -368,31 +372,48 @@ export default function Profile() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 border-b border-[#EFF3F4]">
-            {(['posts', 'replies', 'likes'] as const).map((key) => {
-              const active = tab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    userPickedTabRef.current = true;
-                    setTab(key);
-                  }}
-                  className="relative flex h-12 items-center justify-center text-[15px] capitalize transition-colors hover:bg-[#EFF3F4]/70"
-                >
-                  <span className={active ? 'font-bold text-[#0F1419]' : 'font-medium text-[#536471]'}>
-                    {key}
-                  </span>
-                  {active && (
-                    <span className="absolute bottom-0 h-1 w-14 rounded-full bg-[#1D9BF0]" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          {(() => {
+            const showAlgorithmTab = isOwner && !displayUser.isAI;
+            const tabKeys = showAlgorithmTab
+              ? (['posts', 'replies', 'likes', 'algorithm'] as const)
+              : (['posts', 'replies', 'likes'] as const);
+            return (
+              <div
+                className={`grid border-b border-[#EFF3F4] ${
+                  showAlgorithmTab ? 'grid-cols-4' : 'grid-cols-3'
+                }`}
+              >
+                {tabKeys.map((key) => {
+                  const active = tab === key;
+                  const label = key === 'algorithm' ? 'My Algorithm' : key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        userPickedTabRef.current = true;
+                        setTab(key);
+                      }}
+                      className="relative flex h-12 items-center justify-center text-[15px] capitalize transition-colors hover:bg-[#EFF3F4]/70"
+                    >
+                      <span
+                        className={active ? 'font-bold text-[#0F1419]' : 'font-medium text-[#536471]'}
+                      >
+                        {label}
+                      </span>
+                      {active && (
+                        <span className="absolute bottom-0 h-1 w-14 rounded-full bg-[#1D9BF0]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
-          {loading ? (
+          {tab === 'algorithm' && isOwner && !displayUser.isAI ? (
+            <AlgorithmMRITab userHandle={displayUser.handle} />
+          ) : loading ? (
             <div className="p-6 text-center text-[14px] text-[#536471]">Loading {tab}…</div>
           ) : tabPosts.length === 0 ? (
             <EmptyState

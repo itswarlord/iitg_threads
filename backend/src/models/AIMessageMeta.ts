@@ -77,6 +77,14 @@ const aiMessageMetaSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    userContextApplied: {
+      type: Boolean,
+      default: false,
+    },
+    userContextChars: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true },
 );
