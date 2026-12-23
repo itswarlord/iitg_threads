@@ -743,9 +743,9 @@ export async function processUserContext(
       let groqSucceeded = false;
       if (groqAvailable && rateAllowed) {
         const dossierPrompt = [
-          `User: @${user.handle} (${user.name})`,
+          `User: @${user.handle} (${escapeContextDelimiters(user.name)})`,
           `Flair: ${[flair.branch, flair.hostel, flair.yearLabel].filter(Boolean).join(' · ') || 'None'}`,
-          `Bio: ${user.bio || 'None'}`,
+          `Bio: ${user.bio ? escapeContextDelimiters(user.bio) : 'None'}`,
           `Top Channels: ${topChannels.map((c) => `${c.label}:${c.score}`).join(', ') || 'None'}`,
           `Top Hashtags: ${topHashtags.map((t) => `#${t.label}:${t.score}`).join(', ') || 'None'}`,
           `Top Authors: ${topAuthors.map((a) => `@${a.handle}:${a.score}`).join(', ') || 'None'}`,

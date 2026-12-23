@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 
 const CONTEXT_XML_TAG_RE =
-  /<\s*(\/?\s*(?:recent_branch|thread_summary|root_post|quoted_post|sibling_replies)\b[^>]*)>/gi;
+  /<\s*(\/?\s*(?:recent_branch|thread_summary|root_post|quoted_post|sibling_replies|user_context)\b[^>]*)>/gi;
 
 export function escapeRegex(q: string): string {
   return q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

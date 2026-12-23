@@ -1,6 +1,7 @@
 import { env } from '../../config/env';
 import { PostModel } from '../../models/Post';
 import { logger } from '../../utils/logger';
+import { escapeContextDelimiters } from '../../utils/security';
 import {
   acquireCheckpointLock,
   checkAndRecordRateLimit,
@@ -179,11 +180,11 @@ async function defaultSaveCheckpoint(
 function buildLLMInput(turns: ContextTurn[], prevSummary?: string): string {
   const parts: string[] = [];
   if (prevSummary) {
-    parts.push(`Previous summary:\n${prevSummary}`);
+    parts.push(`Previous summary:\n${escapeContextDelimiters(prevSummary)}`);
   }
   parts.push(
     'Turns to fold into summary:\n' +
-      turns.map((t) => `[@${t.authorHandle}]: ${t.content}`).join('\n'),
+      turns.map((t) => `[@${t.authorHandle}]: ${escapeContextDelimiters(t.content)}`).join('\n'),
   );
   return clampText(parts.join('\n\n'), LLM_INPUT_MAX_CHARS);
 }

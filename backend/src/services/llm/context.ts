@@ -350,13 +350,6 @@ function rankSiblings(
     });
 }
 
-function escapeAllContextDelimiters(text: string): string {
-  return escapeContextDelimiters(text).replace(
-    /<\s*(\/?\s*user_context\b[^>]*)>/gi,
-    (_match, inner: string) => `&lt;${inner}&gt;`,
-  );
-}
-
 function buildPreamble(parts: {
   userContextText?: string;
   checkpoint: { summary: string; throughDepth: number; mode: 'llm' | 'heuristic' } | null;
@@ -384,7 +377,7 @@ function buildPreamble(parts: {
   };
 
   if (parts.userContextText && parts.userContextText.trim().length > 0) {
-    const block = `<user_context>\n${escapeAllContextDelimiters(parts.userContextText.trim())}\n</user_context>`;
+    const block = `<user_context>\n${escapeContextDelimiters(parts.userContextText.trim())}\n</user_context>`;
     sectionLengths.userContext = block.length;
     blocks.push(block);
   }
@@ -745,7 +738,7 @@ function renderForBudget(
       keptCheckpoint: Boolean(checkpoint && checkpoint.summary),
       keptTier1Ids,
       keptSiblingIds,
-      userContextPreview: userContextText ? escapeAllContextDelimiters(userContextText) : null,
+      userContextPreview: userContextText ? escapeContextDelimiters(userContextText) : null,
     },
   };
 }
