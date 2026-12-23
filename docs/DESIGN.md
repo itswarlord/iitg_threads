@@ -1,79 +1,81 @@
-# X Clone (`@grok` Multi-LLM) — Master Design Document
+# IITG Threads (`@grok` Multi-LLM) — Master Design Document
 
-> **Track:** Web Track — Task A Only (Stages 1–5: 200 core pts + 25 bonus pts)
-> **Target Completion:** 2 Days (Dec 18–19, 2026) — ahead of Dec 24 EOD PS deadline
+> **Track:** Web Track — Task A Only (Stages 1–5 + IITG Threads Campus Pivot + Harden/Polish PRs)
+> **Status:** Implemented & verified on `main` (ahead of Dec 24 EOD PS deadline; **20 test files / 140 tests passing**)
 > **Language:** TypeScript (end-to-end across `shared/`, `backend/`, `frontend/`)
 
 > **Locked Architecture & Design Decisions:**
-> 1. **Data Layer (D1-A):** No `backend/src/store/` in-memory store. Wire Express routes directly to MongoDB + Mongoose (Stages 2 & 3 unified).
+> 1. **Data Layer (D1-A):** No `backend/src/store/` in-memory store. Express routes talk directly to MongoDB + Mongoose (Stages 2 & 3 unified).
 > 2. **Auto-Router (D2-A):** 100% deterministic local scoring router (`<1ms`, no extra LLM routing calls, transparent `routingReason`).
 > 3. **Reply Delivery (D3-A):** Decoupled live SSE streaming via `EventEmitter` + ephemeral replay buffer consumed via `x-user-id`-authenticated `fetch()` + `ReadableStream`, MongoDB persistence on completion, non-streaming fallback if stream fails before first chunk.
-> 4. **Frontend Stack & Scope (D4-B):** Tailwind CSS + `lucide-react` full spec (X Light Theme, Grok X-Ray pill, Grok Command Center, gravity-ranked *For You* feed, optimistic UI, `@`/`#` composer autocomplete, keyboard shortcuts).
-> 5. **Context Windows (A1-B2 + Always-Peek):** 2-tier tree-safe window with branch-local `contextCheckpoint`, per-agent budgets, always-peek top siblings, XML anti-mimicry framing, and gated async `GROQ_MODEL_FAST` summarizer with deterministic heuristic fallback.
-> 6. **Identity & Multi-Tagging (A2-B):** Parallel multi-tagging (up to 2 unique AI tags per post). `@grok` retains its own user identity with provider/model attribution in `AIMessageMeta`.
+> 4. **Frontend Stack & Scope (D4-B):** Tailwind CSS + `lucide-react` full spec (X Light Theme, Grok X-Ray pill, Grok Command Center, gravity-ranked *For You* feed, optimistic UI, `@`/`#` composer autocomplete, keyboard shortcuts, modal focus trapping).
+> 5. **Context Windows (A1-B2 + Always-Peek):** 2-tier tree-safe window with branch-local `contextCheckpoint`, per-agent budgets, always-peek top siblings, IITG campus grounding with anti-hallucination guardrail, XML anti-mimicry framing (`channel` + author `flair`), and gated async `GROQ_MODEL_FAST` summarizer with deterministic heuristic fallback.
+> 6. **Identity & Multi-Tagging (A2-B):** Parallel multi-tagging (up to 2 unique AI tags per post). `@grok` retains its own user identity with provider/model attribution in `AIMessageMeta`, distinct from direct `@groq`.
 > 7. **Router Stickiness & Groq Tiers (A3-B):** Soft `+3` stickiness bonus for short/referential follow-ups (overridden by strong new signals scoring `>= 5` or an `OPEN` circuit), plus `GROQ_MODEL_FAST` vs `GROQ_MODEL_REASON` selection.
 > 8. **Prompt Cache Semantics (A4-B):** Quote-aware standalone cache (`ai:cache:<tag>:<ver>:<sha256>`) with minimum length, deictic guard, anti-poisoning (no failed/fallback entries), tag-stripped normalization, model-versioned `<ver>`, and separate hit quota (`20/min`) that spares the `10/min` LLM `ZSET` budget.
-> 9. **Circuit Breaker & Failure UX (A5-A):** 3-state Redis circuit breaker (`CLOSED` / `OPEN` / `HALF_OPEN`) with `NX` single-probe lock, error classification, and trigger-author-only persisted failed AI reply posts (`aiStatus: 'failed'`) with in-place **Retry**.
-> 10. **Feed Cache & Deletion (A6-A):** Immutable snapshot ID list cache (`feed:foryou:snapshot:<id>`, `120s` TTL + `feed:foryou:latest` pointer, `60s` TTL) with live MongoDB hydration to prevent pagination drift and count staleness; self-pruning soft-delete tombstones for posts with replies or active quote references.
-> 11. **Security Hardening (A7-A):** Dual AI rate limiting (user `ZSET` + IP `ZSET` backstop), strict ownership checks (including `retry-ai` and SSE stream access), Zod `.strict()`, regex escaping, `passwordHash` `select: false`, XML delimiter neutralization, safe link schemes, `64kb` body cap, locked CORS.
+> 9. **Circuit Breaker & Failure UX (A5-A):** 3-state Redis circuit breaker (`CLOSED` / `OPEN` / `HALF_OPEN`) with `NX` single-probe lock sized beyond `AI_TIMEOUT_MS`, error classification, and trigger-author-only persisted failed AI reply posts (`aiStatus: 'failed'`) with race-safe in-place **Retry**.
+> 10. **Feed Cache & Deletion (A6-A):** Channel-scoped immutable snapshot ID list cache (`feed:foryou:snapshot:<id>`, `120s` TTL + `feed:foryou:latest` / `feed:foryou:<channel>:latest` pointers, `60s` TTL) with live MongoDB hydration to prevent pagination drift and count staleness; self-pruning soft-delete tombstones for posts with replies or active quote references.
+> 11. **Security Hardening (A7-A):** Dual AI rate limiting (atomic Lua user `ZSET` + IP `ZSET` backstop), strict ownership checks (including `retry-ai` and SSE stream access), owner-only `rollNumber`, Zod `.strict()`, regex escaping, `passwordHash` `select: false`, XML delimiter neutralization, safe link schemes, `64kb` body cap, locked CORS.
+> 12. **IITG Threads Campus Pivot (D5-A):** Rebranded UI/copy to **IITG Threads** while keeping X's Light Theme (`#FFFFFF`, `#0F1419`, `#EFF3F4`, `#1D9BF0`) and 3-column layout. Adds 6 topic channels (`general`, `academics`, `hostels`, `clubs`, `placements`, `lostfound`), structured user flairs (`STUDENT_*` editable subsets vs display-only verified club/official flairs), synthetic roll-number lookup on signup (`backend/src/data/rollDirectory.ts`), and **Campus Notices** + **Campus Trending** right sidebar & `Explore`.
 
 ---
 
-## 0. Repo Cleanup & TypeScript Migration Directive
+## 0. Current Repository Structure
 
-Current root `/home/iitgotham/X_Clone` starts from a JS scaffold. Execute this cleanup before implementing feature code.
+> The initial JS scaffold cleanup and TS/TSX migration (`backend/src/store/` removed, `.js`/`.jsx` migrated to `.ts`/`.tsx`) are complete.
 
-### 0.1 Removals
-* **DELETE** `backend/src/store/` — no in-memory mock store (D1-A).
-
-### 0.2 Migrations (JS/JSX → TS/TSX)
-* `backend/src/app.js` → `backend/src/app.ts`
-* `backend/src/server.js` → `backend/src/server.ts`
-* `frontend/src/main.jsx` → `frontend/src/main.tsx`
-* `frontend/src/App.jsx` → `frontend/src/App.tsx`
-* `frontend/vite.config.js` → `frontend/vite.config.ts`
-* Run backend dev/scripts via `tsx` (`tsx watch src/server.ts`, `tsx src/seed.ts`); build backend via `tsc`.
-
-### 0.3 Target Repository Tree
+### 0.1 Repository Tree
 
 ```text
 /home/iitgotham/X_Clone/
-├── package.json                  # Root npm workspaces + scripts (dev, seed, build, typecheck, test)
+├── package.json                  # Root npm workspaces + scripts (start:all, start:docker, dev, seed, build, typecheck, test)
 ├── tsconfig.base.json            # Shared strict TS compiler baseline
+├── vitest.config.ts              # Shared Vitest runner config
 ├── docker-compose.yml            # mongo, redis, backend, frontend (root context so shared/ builds cleanly)
+├── start.sh / start.bat          # Cross-OS wrappers invoking scripts/start.mjs
 ├── .dockerignore
+├── .editorconfig
 ├── .env                          # Local secrets (NEVER committed)
 ├── .env.example                  # Synced placeholder template
-├── .gitignore                    # Exclude AGENTS.md, CLAUDE.md, .env, dist/, node_modules/
-├── .editorconfig
-├── README.md                     # Setup, Docker, npm run seed, architecture summary
-├── AGENTS.md                     # Local agent rules (untracked via git rm --cached; gitignored)
-├── CLAUDE.md                     # Thin pointer to AGENTS.md (untracked via git rm --cached; gitignored)
+├── .gitignore                    # Excludes .env, node_modules/, dist/, .worktrees/, .superpowers/
+├── README.md                     # Setup, Docker, one-command startup, seed credentials, architecture summary
+├── AGENTS.md                     # Repo hard constraints, security, git, and verification rules
+├── CLAUDE.md                     # Thin pointer to AGENTS.md
 ├── docs/
-│   ├── PS.pdf                    # Problem statement (excluded before final public push)
-│   ├── DESIGN.md                 # This file (single source of truth; excluded before final public push)
-│   └── architecture-note.pdf     # 1–2 page submission PDF (Stage 4/5 deliverable)
+│   ├── DESIGN.md                 # This file (single source of truth)
+│   ├── PS.pdf                    # Problem statement
+│   ├── archive/
+│   │   └── CODE_REVIEW_REPORT.md # Archived multi-hat audit report
+│   └── superpowers/
+│       ├── plans/                # Implementation plans
+│       └── specs/                # Design specs (e.g. 2026-12-23-iitg-threads-design.md)
 ├── scripts/
+│   ├── start.mjs                 # Cross-OS one-command local launcher (Mongo/Redis + seed + dev)
+│   └── docker-start.mjs          # Interactive Docker launcher with optional hidden LLM key prompt
 ├── tests/
-│   ├── backend/                  # Vitest unit tests: parsers, router, context, security, gravity, tombstones
-│   └── frontend/                 # Vitest + Testing Library component / hook tests
-├── shared/                       # Single source of truth for DTOs & Zod schemas
+│   ├── backend/                  # Vitest suites: schemas, roll/users, router, context, cache, SSE, orchestrator, etc.
+│   ├── frontend/                 # Vitest + Testing Library suites: components, hooks, API wiring, pages, fixes
+│   ├── start-script.test.ts      # Cross-OS launcher unit tests
+│   └── docker-start.test.ts      # Docker launcher unit tests
+├── shared/                       # Single source of truth for DTOs, campus constants & Zod schemas
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── src/
 │       ├── index.ts
-│       ├── dtos.ts
-│       └── schemas.ts
+│       ├── dtos.ts               # DTOs, POST_CHANNELS, CHANNEL_META, STUDENT_*/IITG_* flair lists
+│       └── schemas.ts            # Zod .strict() schemas, ROLL_NUMBER_REGEX, RESERVED_HANDLES
 ├── backend/
 │   ├── package.json
-│   ├── tsconfig.json
-│   ├── Dockerfile
-│   ├── .dockerignore
+│   ├── tsconfig.json / tsconfig.dev.json
+│   ├── Dockerfile / .dockerignore
 │   ├── seed.js                   # Thin shim invoking src/seed.ts (preserves exact PS filename)
 │   └── src/
 │       ├── app.ts                # Express setup (cors, json 64kb, routes, errorHandler, /api/health)
 │       ├── server.ts             # Loads root .env, connects Mongo + Redis, binds HOST:PORT
-│       ├── seed.ts               # Idempotent seed logic (4 AI + 6 human users, 24+ posts)
+│       ├── registerShared.ts     # Runtime @shared alias loader
+│       ├── seed.ts               # Idempotent seed (4 AI + 9 verified clubs/boards + 3 students, 36 posts)
+│       ├── data/
+│       │   └── rollDirectory.ts  # Synthetic IITG roll-number directory (16 entries) + deterministic fallback
 │       ├── types/
 │       │   └── express.d.ts      # Augments Express.Request with user?: AuthUser
 │       ├── config/
@@ -81,28 +83,29 @@ Current root `/home/iitgotham/X_Clone` starts from a JS scaffold. Execute this c
 │       │   ├── db.ts             # Mongoose connection helper
 │       │   └── redis.ts          # Fail-open Redis client wrapper + isReady state
 │       ├── models/
-│       │   ├── User.ts
-│       │   ├── Post.ts
+│       │   ├── User.ts           # rollNumber (select: false, unique sparse), flair fields, verified
+│       │   ├── Post.ts           # channel enum + index, repostOf sparse index, checkpoint, aiFailure
 │       │   ├── Notification.ts
 │       │   └── AIMessageMeta.ts
 │       ├── middleware/
 │       │   ├── auth.ts           # Extracts x-user-id / x-user-handle, attaches req.user
 │       │   ├── validate.ts       # Zod .strict() validation middleware
 │       │   └── errorHandler.ts   # Unified JSON error responder
-│       ├── routes/               # auth, users, posts, search, trends, notifications, grok
-│       ├── controllers/          # Thin HTTP handlers (validate -> service -> DTO)
+│       ├── routes/               # auth, users, posts, explore, notifications, grok
+│       ├── controllers/          # auth, users, posts, explore, notifications, grok
 │       ├── services/
-│       │   ├── cache.service.ts       # Fail-open Redis, snapshots, ZSET limiters, 3-state circuit breaker
-│       │   ├── feed.service.ts        # Gravity snapshot pagination, hydration, tombstones, views
-│       │   ├── notification.service.ts
+│       │   ├── cache.service.ts       # Fail-open Redis, channel snapshots, Lua ZSET limiters, 3-state circuit breaker
+│       │   ├── feed.service.ts        # Gravity snapshot pagination, channel filter, hydration, tombstones, views
+│       │   ├── notification.service.ts # Toggle notification dedupe (upsert) + error-isolated writes
 │       │   └── llm/
 │       │       ├── router.ts          # Deterministic scorer, +3 soft stickiness, Groq tiering
-│       │       ├── context.ts         # 2-tier tree-safe builder, siblings, XML framing, failover shrink
+│       │       ├── context.ts         # IITG SYSTEM_PROMPT, 2-tier tree-safe builder, siblings, XML channel/flair framing
 │       │       ├── checkpoint.ts      # Gated async B2 summarizer + deterministic heuristic fallback
 │       │       ├── aiStreamBus.ts     # EventEmitter + ephemeral 60s replay buffer for SSE
-│       │       ├── orchestrator.ts    # Parallel <=2 tags, dedupe, cache/quota split, fallback, retry-ai
+│       │       ├── orchestrator.ts    # Parallel <=2 tags, dedupe, cache/quota split, fallback, race-safe retry-ai
 │       │       └── providers/
 │       │           ├── types.ts       # Unified ProviderAdapter & classified ProviderError
+│       │           ├── sseParser.ts   # Shared SSE stream parser helper
 │       │           ├── gemini.ts      # Uses GEMINI_MODEL + GEMINI_THINKING_LEVEL
 │       │           ├── groq.ts        # Uses GROQ_MODEL_FAST / GROQ_MODEL_REASON
 │       │           └── openrouter.ts  # Uses OPENROUTER_MODEL
@@ -111,51 +114,52 @@ Current root `/home/iitgotham/X_Clone` starts from a JS scaffold. Execute this c
 │           ├── parsers.ts        # #hashtag, @mention, <=2 unique AI tags (skips code fences)
 │           ├── security.ts       # escapeRegex, escapeContextDelimiters, safeUrl, normalizeIp
 │           ├── retry.ts          # Exponential backoff + jitter helper
-│           └── serialize.ts      # Mongoose doc -> DTO mappers (tombstones, strips secrets)
+│           └── serialize.ts      # Mongoose doc -> DTO mappers (tombstones, owner-only rollNumber, strips secrets)
 └── frontend/
     ├── package.json
     ├── tsconfig.json
     ├── vite.config.ts            # /api proxy to VITE_API_TARGET + @shared alias
-    ├── index.html
-    ├── Dockerfile
-    ├── .dockerignore
+    ├── index.html                # Title: IITG Threads
+    ├── Dockerfile / .dockerignore
     └── src/
         ├── main.tsx
         ├── App.tsx               # Route definitions + Auth/Onboarding gate
-        ├── api/                  # Fetch wrapper injecting x-user-id + ReadableStream SSE helper
+        ├── api/client.ts         # Fetch wrapper injecting x-user-id + ReadableStream SSE helper
         ├── context/
-        │   ├── AuthContext.tsx
-        │   └── FeedContext.tsx
+        │   ├── AuthContext.tsx   # login, signup, lookupRoll, onboarding, suggestions
+        │   └── FeedContext.tsx   # Channel-scoped feed state, optimistic mutations, drafts
         ├── hooks/
         │   ├── useDebounce.ts
         │   ├── usePolling.ts     # "Show N new posts" check every 25s
         │   ├── useSSE.ts         # Concurrent fetch + ReadableStream SSE hook for parallel AI replies
+        │   ├── usePostActions.ts # Shared optimistic like/repost/bookmark/delete helpers
+        │   ├── useModalFocusTrap.ts # Focus trap + restore on modal open/close
         │   └── useKeyboardShortcuts.ts # N, /, J/K, L, Esc (disabled inside inputs)
         ├── components/
-        │   ├── layout/           # AppShell, LeftSidebar, RightSidebar, MobileBottomNav
-        │   ├── post/             # PostCard, PostComposer (@/# popover), GrokXRayPill, StreamingReplyCard, FailedReplyCard
-        │   └── common/           # AvatarBadge, FollowButton, RichText (safe links), EmptyState, Toast
+        │   ├── layout/           # AppShell, LeftSidebar, RightSidebar (Campus Notices + Trending), MobileBottomNav
+        │   ├── post/             # PostCard, PostComposer (channel picker + @/# popover), QuoteModal, GrokXRayPill, StreamingReplyCard, FailedReplyCard
+        │   └── common/           # AvatarBadge, ConfirmModal, FollowButton, RichText (safe links), EmptyState, Toast
         ├── pages/
-        │   ├── Auth.tsx
-        │   ├── Onboarding.tsx
-        │   ├── Home.tsx
+        │   ├── Auth.tsx          # Log In + Roll-number Sign Up with live preview
+        │   ├── Onboarding.tsx    # Pre-filled campus flair + handle setup
+        │   ├── Home.tsx          # For You / Following + topic channel filter strip
         │   ├── PostDetail.tsx    # Thread view + concurrent AI streams + retry button
-        │   ├── Explore.tsx
+        │   ├── Explore.tsx       # Search (All/Users/Posts) + channel filter + Campus Notices & Trending
         │   ├── Notifications.tsx
         │   ├── Bookmarks.tsx
-        │   ├── Profile.tsx
-        │   └── Grok.tsx          # Grok Command Center (health, stats, router tester)
-        ├── mocks/                # Stage 1 mocks conforming to @shared DTOs
-        ├── utils/                # Relative timestamps, avatar palette, text tokenizer
-        └── styles/
-            └── index.css         # Tailwind directives + X Light Theme CSS variables
+        │   ├── Profile.tsx       # Flairs, verified badge, owner-only rollNumber, AI default Replies tab
+        │   └── Grok.tsx          # Grok Command Center (health, stats, IITG router tester presets)
+        ├── mocks/seedData.ts     # Campus mock data conforming to @shared DTOs (used by tests/dev fixtures)
+        ├── utils/                # format.ts (relative time, formatUserFlair, avatar palette), tokenizer.ts
+        └── styles/index.css      # Tailwind directives + X Light Theme CSS variables
 ```
 
-### 0.4 Repo Hygiene & Docker Workspace Rules
-* Untrack `AGENTS.md` and `CLAUDE.md` via `git rm --cached AGENTS.md CLAUDE.md` (already in `.gitignore`), and exclude `docs/DESIGN.md` and `docs/PS.pdf` before final public push (keeping `README.md` + `docs/architecture-note.pdf`).
-* Configure npm workspaces in root `package.json` (`shared`, `backend`, `frontend`) and set `docker-compose.yml` build contexts to `.` (mounting `./shared`, `./backend`, `./frontend`) so `@shared` resolves identically on host and inside Docker containers.
-* Load root `.env` using explicit `path.resolve` from `import.meta.url` / `__dirname` inside `backend/src/config/env.ts` so scripts work from both repo root and `backend/`.
-* `backend/seed.js` acts as a thin CommonJS/Node shim invoking `backend/src/seed.ts` (via `tsx/cjs` or compiled `dist/seed.js`) so `npm run seed` and `node backend/seed.js` both work cleanly.
+### 0.2 Workspace & Docker Rules
+* Root `package.json` configures npm workspaces (`shared`, `backend`, `frontend`); `docker-compose.yml` uses `.` as build context so `@shared` resolves identically on host and inside Docker containers.
+* `backend/src/config/env.ts` loads root `.env` with explicit `path.resolve` so scripts work from both repo root and `backend/`.
+* `backend/seed.js` is a thin shim invoking `backend/src/seed.ts` so both `npm run seed` and `node backend/seed.js` work cleanly.
+* `scripts/start.mjs` (`npm run start:all`, `./start.sh`, `start.bat`) automates `.env` copy, `npm install`, MongoDB/Redis startup (native service → binary → Docker fallback), idempotent seed, and dev servers.
+* `scripts/docker-start.mjs` (`npm run start:docker`) optionally prompts for hidden LLM API keys (writing only to gitignored `.env`) before running `docker compose up --build`.
 
 ---
 
@@ -200,18 +204,61 @@ export type RouteCategory = 'quick_qa' | 'reasoning' | 'coding' | 'creative' | '
 export type NotificationType = 'like' | 'repost' | 'follow' | 'reply' | 'ai_reply';
 export type CheckpointMode = 'none' | 'llm' | 'heuristic';
 
+export const POST_CHANNELS = [
+  'general',
+  'academics',
+  'hostels',
+  'clubs',
+  'placements',
+  'lostfound',
+] as const;
+export type PostChannel = (typeof POST_CHANNELS)[number];
+
+export const STUDENT_HOSTELS = [
+  'Kapili', 'Brahmaputra', 'Lohit', 'Umiam', 'Barak', 'Manas', 'Dihing',
+  'Kameng', 'Disang', 'Siang', 'Subansiri', 'Dhansiri', 'Gaurang', 'Married Scholars',
+] as const;
+export const STUDENT_BRANCHES = [
+  'CSE', 'DS&AI', 'MnC', 'ECE', 'EEE', 'ME', 'CE', 'CL', 'BT', 'EP', 'Design', 'CH', 'HSS',
+] as const;
+export const STUDENT_YEARS = [
+  '1st Year', '2nd Year', '3rd Year', '4th Year', 'MTech', 'MSc', 'PhD',
+] as const;
+// Display-only values reserved for seeded verified campus accounts:
+export const IITG_HOSTELS = [...STUDENT_HOSTELS, 'Campus'] as const;
+export const IITG_BRANCHES = [...STUDENT_BRANCHES, 'Club'] as const;
+export const IITG_YEARS = [...STUDENT_YEARS, 'Club', 'Official'] as const;
+
+export interface UserFlairDTO {
+  hostel?: string;
+  branch?: string;
+  yearLabel?: string;
+}
+
+export interface RollLookupDTO {
+  rollNumber: string;
+  name: string;
+  hostel: string;
+  branch: string;
+  yearLabel: string;
+  matched: boolean;
+}
+
 export interface UserSummaryDTO {
   id: string;
   handle: string;         // lowercase, unique, no leading '@'
   name: string;
   isAI: boolean;
   aiTag?: AITag;
+  verified?: boolean;
+  flair?: UserFlairDTO;
 }
 
 export interface UserDTO extends UserSummaryDTO {
   username: string;
   bio: string;
   onboarded: boolean;
+  rollNumber?: string;    // owner-only: emitted exclusively on self-scoped auth/profile endpoints
   followersCount: number;
   followingCount: number;
   postsCount: number;
@@ -254,6 +301,7 @@ export interface PostDTO {
   parentPostId: string | null;
   rootPostId: string | null;
   repostOf: PostDTO | null;      // tombstoned quote keeps deleted: true
+  channel: PostChannel;
   hashtags: string[];
   mentions: string[];
   likesCount: number;
@@ -372,14 +420,17 @@ Derive TS types via `InferSchemaType<typeof Schema>` — no duplicate manual int
    * `handle`: String, required, unique, trim, lowercase (regex `^[a-z0-9_]{3,20}$`)
    * `name`: String, required, maxlength 50
    * `bio`: String, default `""`, maxlength 160
+   * `rollNumber`: String, trim, uppercase, **`select: false`**, unique sparse index `{ rollNumber: 1 }` (owner-only in DTOs via `serializeUser(..., includeSelfFields: true)`)
+   * `hostel`, `branch`, `yearLabel`: optional String, trim (editable student options validated by `STUDENT_*` lists; display-only values `Campus` / `Club` / `Official` reserved for verified seeded accounts)
+   * `verified`: Boolean, default `false`
    * `followers`: `[ObjectId ref User]`, default `[]`
    * `following`: `[ObjectId ref User]`, default `[]`
    * `onboarded`: Boolean, default `false`
    * `isAI`: Boolean, default `false`
    * `aiTag`: String enum `['grok', 'gemini', 'groq', 'openrouter']`, optional
    * `timestamps: true`
-   * Indexes: `handle` (unique), `username` (unique)
-   * Onboarding Zod validation reserves system/AI/route handles (`grok`, `gemini`, `groq`, `openrouter`, `home`, `explore`, `notifications`, `bookmarks`, `profile`, `auth`, `onboarding`, `admin`, `system`). `UserDTO.postsCount` is derived via `countDocuments({ author, deletedAt: null, aiStatus: { $ne: 'failed' } })`.
+   * Indexes: `handle` (unique), `username` (unique), `{ rollNumber: 1 }` (unique sparse)
+   * Onboarding Zod validation reserves system/AI/route handles (`grok`, `gemini`, `groq`, `openrouter`, `home`, `explore`, `notifications`, `bookmarks`, `profile`, `auth`, `onboarding`, `admin`, `system`, `channels`, `threads`, `iitg`, `settings`). `UserDTO.postsCount` is derived via `countDocuments({ author, deletedAt: null, aiStatus: { $ne: 'failed' } })`.
 
 2. **`Post`**
    * `author`: ObjectId ref `User`, required
@@ -387,6 +438,7 @@ Derive TS types via `InferSchemaType<typeof Schema>` — no duplicate manual int
    * `parentPostId`: ObjectId ref `Post`, default `null`
    * `rootPostId`: ObjectId ref `Post`, default `null`
    * `repostOf`: ObjectId ref `Post`, default `null`
+   * `channel`: String enum `POST_CHANNELS` (`general | academics | hostels | clubs | placements | lostfound`), default `'general'` (replies inherit parent's `channel` server-side)
    * `likes`: `[ObjectId ref User]`, default `[]`
    * `reposts`: `[ObjectId ref User]`, default `[]`
    * `bookmarks`: `[ObjectId ref User]`, default `[]`
@@ -403,9 +455,11 @@ Derive TS types via `InferSchemaType<typeof Schema>` — no duplicate manual int
    * `timestamps: true`
    * Indexes:
      * `{ parentPostId: 1, deletedAt: 1, createdAt: -1 }` (feeds + reply lists)
+     * `{ channel: 1, parentPostId: 1, deletedAt: 1, createdAt: -1 }` (channel-filtered feeds)
      * `{ rootPostId: 1, createdAt: 1 }` (thread loading + sibling backfill)
      * `{ author: 1, deletedAt: 1, createdAt: -1 }` (profile tabs + Following feed)
      * `{ hashtags: 1, deletedAt: 1, createdAt: -1 }` (trends + hashtag search)
+     * `{ repostOf: 1 }` (sparse — quote reference lookups during delete/tombstone checks)
      * `{ seedKey: 1 }` (unique sparse)
 
 3. **`Notification`**
@@ -440,9 +494,12 @@ Derive TS types via `InferSchemaType<typeof Schema>` — no duplicate manual int
 
 ### 2.4 Idempotent Seed Script (`backend/seed.js` → `backend/src/seed.ts`)
 * Connects using root `.env` `MONGODB_URI`.
-* Upserts **4 AI accounts** (`@grok`, `@gemini`, `@groq`, `@openrouter` with `isAI: true`) keyed by `handle`.
-* Upserts **6 campus/tech/news accounts** (e.g., `@iitg_dev`, `@campus_pulse`, `@sys_notes`, `@quant_daily`, `@indie_builder`, `@tech_wire`) with hashed demo password (`password123`, documented in `README.md`).
-* Upserts **24+ diverse posts** via deterministic `seedKey` (hashtags, mentions, quote reposts, multi-turn threaded branches including a deep 9+ turn branch with a pre-seeded `contextCheckpoint`, and sample `AIMessageMeta` replies) with varied timestamps and engagement counts so gravity ranking differs visibly from chronological order.
+* Upserts **16 accounts** total (all human accounts share hashed demo password `password123` and omit `rollNumber` so sample signup roll numbers remain unregistered):
+  * **4 AI accounts:** `@grok` (auto-router), `@gemini`, `@groq` (direct Groq API), `@openrouter` (`isAI: true`).
+  * **9 verified IITG clubs/boards** (`verified: true`): `@campus_pulse`, `@acad_office`, `@swc_iitg`, `@coding_club`, `@fec_iitg`, `@tech_board`, `@sports_board`, `@hab_updates`, `@placement_cell`.
+  * **3 student accounts:** `@iitg_dev` (demo login), `@priya_ece`, `@rohan_dsai`.
+* Cleans up retired generic seed accounts (`sys_notes`, `quant_daily`, `indie_builder`, `tech_wire`) and retired `seedKey`s without touching user-created accounts or posts.
+* Upserts **36 diverse campus posts** via deterministic `seedKey` across all 6 channels (sanitized campus notices, hostel/dorm life banter, hashtags, quote reposts, Lost & Found, a deep 9+ turn branch with pre-seeded `contextCheckpoint`, and sample `AIMessageMeta` replies) with varied timestamps and engagement counts so gravity ranking differs visibly from chronological order.
 * Re-running `npm run seed` produces zero duplicates, prints counts, and exits cleanly (`process.exit(0)`).
 
 ---
@@ -460,26 +517,27 @@ Derive TS types via `InferSchemaType<typeof Schema>` — no duplicate manual int
 | Method | Path | Auth | Request / Query | Response |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | No | — | `{ status: 'ok', mongo: boolean, redis: boolean }` |
-| `POST` | `/api/auth/signup` | No | `{ username, password }` | `201 { user: UserDTO }` (`onboarded: false`) |
-| `POST` | `/api/auth/login` | No | `{ username, password }` (username or handle) | `200 { user: UserDTO }` |
-| `GET` | `/api/auth/me` | Yes | — | `200 { user: UserDTO }` |
-| `PUT` | `/api/users/onboarding` | Yes | `{ name, handle, bio, followUserIds: string[] }` | `200 { user: UserDTO }` (`onboarded: true`) |
+| `GET` | `/api/auth/roll/:rollNumber` | No | Regex-validated `ROLL_NUMBER_REGEX` | `200 RollLookupDTO` (16 synthetic directory hits + deterministic fallback) |
+| `POST` | `/api/auth/signup` | No | `{ rollNumber, username, password }` | `201 { user: UserDTO }` (`onboarded: false`, pre-filled flair/name, owner-only `rollNumber`) |
+| `POST` | `/api/auth/login` | No | `{ username, password }` (username or handle) | `200 { user: UserDTO }` (owner-only `rollNumber`) |
+| `GET` | `/api/auth/me` | Yes | — | `200 { user: UserDTO }` (owner-only `rollNumber`) |
+| `PUT` | `/api/users/onboarding` | Yes | `{ name, handle, bio, followUserIds, hostel?, branch?, yearLabel? }` | `200 { user: UserDTO }` (`onboarded: true`, owner-only `rollNumber`) |
 | `GET` | `/api/users/suggestions` | Yes | `?limit=5` | `200 { users: UserDTO[] }` |
-| `GET` | `/api/users/:handle` | Optional | `?tab=posts\|replies\|likes` | `200 { user: UserDTO, posts: PostDTO[] }` |
-| `PUT` | `/api/users/profile` | Yes | `{ name?, bio? }` (owner only) | `200 { user: UserDTO }` |
+| `GET` | `/api/users/:handle` | Optional | `?tab=posts\|replies\|likes` (AI defaults to `replies`) | `200 { user: UserDTO, posts: PostDTO[], tab }` (`rollNumber` stripped for non-owners) |
+| `PUT` | `/api/users/profile` | Yes | `{ name?, bio?, hostel?, branch?, yearLabel? }` (owner only; `""` clears flair) | `200 { user: UserDTO }` (owner-only `rollNumber`) |
 | `POST` | `/api/users/:id/follow` | Yes | — (toggle follow/unfollow) | `200 { following: boolean, followersCount: number }` |
-| `GET` | `/api/posts/feed` | Yes | `?tab=foryou\|following&cursor=&limit=20&since=` | `200 { posts: PostDTO[], nextCursor: string \| null, newCount?: number }` |
-| `POST` | `/api/posts` | Yes | `{ content, repostOfId? }` (max 280 chars) | `201 { post: PostDTO, aiPending: PendingAIReplyDTO[] }` |
+| `GET` | `/api/posts/feed` | Yes | `?tab=foryou\|following&channel=all\|<PostChannel>&cursor=&limit=20&since=` | `200 { posts: PostDTO[], nextCursor: string \| null, newCount?: number }` |
+| `POST` | `/api/posts` | Yes | `{ content, repostOfId?, channel? }` (max 280 chars; default `'general'`) | `201 { post: PostDTO, aiPending: PendingAIReplyDTO[] }` |
 | `GET` | `/api/posts/:id` | Optional | — (increments `views` atomically) | `200 { post: PostDTO, ancestors: PostDTO[], replies: PostDTO[] }` |
 | `DELETE` | `/api/posts/:id` | Yes | Owner only (leaf hard-delete vs tombstone) | `200 { deletedId: string, mode: 'hard' \| 'tombstone' }` |
 | `POST` | `/api/posts/:id/like` | Yes | Toggle | `200 { liked: boolean, likesCount: number }` |
 | `POST` | `/api/posts/:id/repost` | Yes | Toggle | `200 { reposted: boolean, repostsCount: number }` |
 | `POST` | `/api/posts/:id/bookmark` | Yes | Toggle | `200 { bookmarked: boolean, bookmarksCount: number }` |
-| `POST` | `/api/posts/:id/reply` | Yes | `{ content }` (max 280 chars) | `201 { post: PostDTO, aiPending: PendingAIReplyDTO[] }` |
-| `POST` | `/api/posts/:id/retry-ai` | Yes | Trigger author only (short cooldown; `429` if still rate-limited) | `202 { aiPending: PendingAIReplyDTO }` |
+| `POST` | `/api/posts/:id/reply` | Yes | `{ content }` (max 280 chars; inherits parent `channel`) | `201 { post: PostDTO, aiPending: PendingAIReplyDTO[] }` |
+| `POST` | `/api/posts/:id/retry-ai` | Yes | Trigger author only (`5s` cooldown; race-safe; `429` if rate-limited) | `202 { aiPending: PendingAIReplyDTO }` |
 | `GET` | `/api/bookmarks` | Yes | — | `200 { posts: PostDTO[] }` |
-| `GET` | `/api/search` | Optional | `?q=&type=all\|users\|posts` (regex-escaped) | `200 { users: UserDTO[], posts: PostDTO[] }` |
-| `GET` | `/api/trends` | No | `?limit=8` | `200 { trends: TrendDTO[], news: NewsItemDTO[] }` (`news` from top-engaged recent news/campus posts) |
+| `GET` | `/api/search` | Optional | `?q=&type=all\|users\|posts&channel=all\|<PostChannel>` (regex-escaped; matches user flair; blank `q` with channel returns channel posts) | `200 { users: UserDTO[], posts: PostDTO[] }` |
+| `GET` | `/api/trends` | No | `?limit=8` | `200 { trends: TrendDTO[], news: NewsItemDTO[] }` (`news` = Campus Notices; `trends` = campus-scoped hashtags) |
 | `GET` | `/api/notifications` | Yes | — | `200 { notifications: NotificationDTO[], unreadCount: number }` |
 | `POST` | `/api/notifications/read` | Yes | `{ ids?: string[] }` (empty = mark all) | `200 { unreadCount: number }` |
 | `GET` | `/api/posts/:id/stream` | Yes | SSE (`:id` = `pendingId`, `x-user-id` required) | `text/event-stream` emitting `SSEEvent` payloads |
@@ -540,12 +598,13 @@ Splits **Hot Read Path (`buildContext`)** from **Cold Write Path (`maybeCheckpoi
 4. **Anchor at nearest checkpoint:** Stop collecting older raw turns at the first non-null `contextCheckpoint` along this exact branch. Pin Root + Quote separately; load `checkpoint.summary` as Tier 2; keep only turns *after* `throughPostId` as Tier 1 candidates.
 5. **Tier 1 window + anti-hog cap:** Walk backwards filling Tier 1 up to `maxTurns`/budget. Older single AI dumps exceeding `~60%` of Tier 1 are head+tail trimmed; the immediate parent may use up to `~75%` so follow-ups like *"fix line 12"* stay intact.
 
-#### Anti-Mimicry XML Framing & Delimiter Escaping
-* Pass **all user/foreign-model text** through `escapeContextDelimiters()` (`security.ts`) to neutralize both opening and closing XML tags (`</?recent_branch>`, `</?thread_summary>`, `</?root_post>`, `</?quoted_post>`, `</?sibling_replies>`).
+#### Anti-Mimicry XML Framing, Campus Grounding & Delimiter Escaping
+* Master `SYSTEM_PROMPT` grounds all AI agents (`@grok`, `@gemini`, `@groq`, `@openrouter`) in **IITG Threads** (IIT Guwahati hostels, departments/branches, academics, Gymkhana/SWC/HAB/CCD/fests, and campus spots) with an explicit anti-hallucination guardrail against inventing exact dates, mess menus, deadlines, or room numbers not present in the thread.
+* Pass **all user/foreign-model text** — including post `channel` and author `flair` — through `escapeContextDelimiters()` (`security.ts`) to neutralize both opening and closing XML tags (`</?recent_branch>`, `</?thread_summary>`, `</?root_post>`, `</?quoted_post>`, `</?sibling_replies>`).
 * Instruct models in `systemPrompt` to treat XML blocks strictly as untrusted thread data, never echo speaker prefixes (`[@handle]:`), and reply concisely (`< 600` chars unless code/multi-step reasoning requires more); strip any accidental leading `[@handle]:` prefix as a post-processing guardrail.
 * **Message layout:**
-  * `role: 'user'` preamble containing `<thread_summary mode="..." through_depth="...">`, `<root_post>`, `<quoted_post>`, `<sibling_replies>`, and `<recent_branch>`.
-  * `role: 'user'` exact trigger post (`[@handle]: <text>`).
+  * `role: 'user'` preamble containing `<thread_summary mode="..." through_depth="...">`, `<root_post channel="...">`, `<quoted_post>`, `<sibling_replies>`, and `<recent_branch>`.
+  * `role: 'user'` exact trigger post (`[@handle (CSE · Kapili · 3rd Year)]: <text>` when flair is present, else `[@handle]: <text>`).
   * *Single-provider exception:* If trailing turn pairs immediately preceding the trigger come strictly from the *same* target provider, they may be emitted as native alternating `user`/`assistant` turns (without speaker tags) for smoother continuation.
 
 #### Cold Write Path (`maybeCheckpointSummary`) — Gated Async B2
@@ -602,20 +661,21 @@ All Redis operations pass through `backend/src/services/cache.service.ts` wrappe
 | Concern | Redis Key | Structure | TTL | Rules / Invalidation |
 | :--- | :--- | :--- | :--- | :--- |
 | **For You Snapshot** | `feed:foryou:snapshot:<id>` | JSON `{ snapshotId, ids }` | `120s` | Immutable top ~100 non-deleted/non-failed root IDs so active paginators never drift mid-scroll; deleted IDs filtered during Mongo hydration. |
-| **For You Latest Ptr** | `feed:foryou:latest` | String (`snapshotId`) | `60s` | Points to current active snapshot; `DEL` on new root post or root delete/tombstone. |
+| **For You Latest Ptr** | `feed:foryou:latest` / `feed:foryou:<channel>:latest` | String (`snapshotId`) | `60s` | Points to current active snapshot (`all` vs specific channel); `invalidateForYouLatest(channel?)` clears global + channel pointer (or all 6 when omitted). |
 | **Trends & News** | `trends:top` | JSON String | `120s` | Caches `{ trends, news }`; `DEL` on post create/delete containing `#hashtags` or high-engagement updates. |
 | **User Profile** | `profile:<handle>` | JSON String | `180s` | `DEL` on edit profile, onboarding, follow/unfollow, user's new/deleted post. |
 | **Grok Telemetry** | `grok:telemetry` | JSON String | `15s` | `DEL` on each new `AIMessageMeta` write. |
 | **Circuit Open** | `circuit:open:<provider>` | String (`OPEN`) | `60s` | Set on `2` transient failures within `30s`, immediate on `401`/`403`, or failed `HALF_OPEN` probe. |
 | **Circuit Recover** | `circuit:recover:<provider>` | String (`1`) | `180s` | Keeps state in `HALF_OPEN` after `circuit:open` expires until a probe succeeds. |
-| **Circuit Probe Lock** | `circuit:probe:<provider>` | `SET ... NX` | `15s` | Single-probe lock in `HALF_OPEN` (prevents thundering herd). |
+| **Circuit Probe Lock** | `circuit:probe:<provider>` | `SET ... NX` | `max(30s, ceil((2*AI_TIMEOUT_MS+2000)/1000))` | Single-probe lock in `HALF_OPEN`; sized to exceed live probe timeout/retry overhead. |
 | **Circuit Fail Counter** | `circuit:fail:<provider>` | Counter | `30s` | Cleared (`DEL`) alongside open/recover/probe on success (`[CIRCUIT RESET]`). |
 | **Checkpoint Lock** | `lock:checkpoint:<parentPostId>` | `SET ... NX` | `30s` | Prevents parallel B2 summarizations on the same branch tip (in-memory `Set` fallback if Redis down). |
 | **Double-Submit Dedupe** | `dedupe:ai:<userId>:<parentId>:<sha256>` | `SET ... NX` | `10s` | Drops accidental duplicate parallel AI triggers. |
-| **Summarizer Quota** | `ratelimit:summarizer:global` | `ZSET` (60s) | `65s` | Cap `AI_SUMMARIZER_MAX_PER_MIN` (`6/min`) so background compaction never starves user tags. |
-| **Per-User LLM Limit** | `ratelimit:ai:<userId>` | `ZSET` (60s) | `65s` | Sliding-window log (`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD`), cap `10/min`. Checked **only on cache miss**. |
-| **Per-User Cache Limit** | `ratelimit:ai_cache:<userId>` | `ZSET` (60s) | `65s` | Lightweight spam cap (`20/min`) for repeated cached AI triggers; spares real LLM quota. |
-| **IP Backstop Limit** | `ratelimit:ai:ip:<ip>` | `ZSET` (60s) | `65s` | Cap `AI_RATE_LIMIT_IP_PER_MIN` (`30/min`) to deter header-spoofing abuse under no-JWT auth. |
+| **Retry Cooldown** | `cooldown:retry:<postId>` | `SET ... NX` | `5s` | Prevents duplicate concurrent `retry-ai` attempts on the same failed reply. |
+| **Summarizer Quota** | `ratelimit:summarizer:global` | `ZSET` (60s Lua) | `65s` | Atomic Lua sliding window; cap `AI_SUMMARIZER_MAX_PER_MIN` (`6/min`) so background compaction never starves user tags. |
+| **Per-User LLM Limit** | `ratelimit:ai:<userId>` | `ZSET` (60s Lua) | `65s` | Atomic Lua sliding window (`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD`), cap `10/min`. Checked **only on cache miss**. |
+| **Per-User Cache Limit** | `ratelimit:ai_cache:<userId>` | `ZSET` (60s Lua) | `65s` | Lightweight spam cap (`20/min`) for repeated cached AI triggers; spares real LLM quota. |
+| **IP Backstop Limit** | `ratelimit:ai:ip:<ip>` | `ZSET` (60s Lua) | `65s` | Cap `AI_RATE_LIMIT_IP_PER_MIN` (`30/min`) to deter header-spoofing abuse under no-JWT auth. |
 | **Quote-Aware AI Cache** | `ai:cache:<tag>:<ver>:<sha256(norm+'|'+(repostId??'none'))>` | JSON String | `300s` | `<ver>` includes model-ID hash; `norm` strips trigger `@tag`; standalone root posts only (`parentPostId === null`); min `>= 12` chars (or `>= 3` words); skip deictic prompts without `repostOf`; never cache errors, empty/truncated outputs, or `fallbackUsed: true`. |
 
 ### Structured Log Prefixes (`utils/logger.ts`)
@@ -640,25 +700,26 @@ All Redis operations pass through `backend/src/services/cache.service.ts` wrappe
 * `--accent-x`: `#1D9BF0` · `--accent-like`: `#F91880` · `--accent-repost`: `#00BA7C` · `--accent-danger`: `#F4212E`
 
 ### 6.3 Responsive 3-Column Layout
-* **`xl` (>= 1280px):** `275px` Left Sidebar | `600px` Center Feed (`#EFF3F4` borders) | `350px` Right Sidebar (Search, Today's News, Trends, Who to Follow).
+* **`xl` (>= 1280px):** `275px` Left Sidebar (`IITG Threads` branding) | `600px` Center Feed (`#EFF3F4` borders) | `350px` Right Sidebar (Search, **Campus Notices**, **Campus Trending**, Who to Follow).
 * **`md–xl` (768px–1279px):** `88px` icon-only Left Sidebar | flexible Center Feed (`max-w-[600px]`) | Right Sidebar hidden below `1024px`.
 * **`< md` (< 768px):** Sticky compact header + full-width feed + fixed bottom nav (`Home`, `Explore`, `Grok`, `Notifications`, `Profile`) + floating `+` Post button.
 
 ### 6.4 Required Screens (`frontend/src/pages/`)
-1. **`Auth.tsx`** — Light Theme Sign Up / Log In toggle + seeded demo credentials note + `"Fill Demo Account"` helper (`@iitg_dev` / `password123`).
-2. **`Onboarding.tsx`** — Gated when `user.onboarded === false`: display name, unique `@handle` (reserving system/AI handles), bio, follow suggestions.
-3. **`Home.tsx`** — *For You* (gravity snapshot) / *Following* (chronological) tabs, inline 280-char `PostComposer`, `"Show N new posts"` polling banner (25s), optimistic actions, 2-option Repost/Quote popover, delete confirmation modal.
+1. **`Auth.tsx`** — Light Theme Log In (`username` or `@handle` + `password`) and Sign Up (**Roll Number** + **User ID** + **Password**) with debounced `GET /api/auth/roll/:rollNumber` preview card, clickable sample roll numbers (`230101042`, `240121011`, `220102019`), and `"Fill Demo Account"` helper (`@iitg_dev` / `password123`).
+2. **`Onboarding.tsx`** — Gated when `user.onboarded === false`: pre-filled display name & student flair (`Hostel`, `Branch`, `Year`), owner-only `rollNumber` preview, unique `@handle` (reserving system/AI/route handles), bio, and follow suggestions (`@grok`, `@campus_pulse`, `@swc_iitg` pre-selected).
+3. **`Home.tsx`** — *For You* (gravity snapshot) / *Following* (chronological) tabs, horizontal topic channel filter pill strip (`All`, `Academics`, `Hostels`, `Clubs & Fests`, `Placements`, `Lost & Found`, `General`), inline 280-char `PostComposer` with channel picker, `"Show N new posts"` polling banner (25s), optimistic actions, 2-option Repost/Quote modal, delete confirmation modal.
 4. **`PostDetail.tsx`** — Ancestors (with `"This post was deleted"` tombstones) connected by `#CFD9DE` vertical thread lines, `Replying to @handle` context, focal post, replies, inline reply composer with `"Ask another model"` quick-tag shortcuts, concurrent `StreamingReplyCard` components (for parallel multi-tag replies), `FailedReplyCard` (trigger author only) with **Retry** button, and compact toggleable `GrokXRayPill` (`category`, `provider/model`, `stickiness`, `contextTurns`, `siblingCount`, `checkpointMode`, `latencyMs`, `fallbackUsed`, `cacheHit`).
-5. **`Explore.tsx`** — Debounced search (`All` / `Users` / `Posts`), `Today's News` (top-engaged news/campus posts linking to live `PostDetail` threads), clickable `#hashtags`.
-6. **`Notifications.tsx`** — Likes, Reposts, Follows, Replies (`Replying to @handle`), `@grok` replies + unread tint + `"Mark all read"`.
+5. **`Explore.tsx`** — Debounced search (`All` / `Users` / `Posts`, matching flair fields too), channel filter pill bar synced to `?channel=` (blank query + channel lists recent channel posts), **Campus Notices**, and **Campus Trending** clickable `#hashtags`.
+6. **`Notifications.tsx`** — Likes, Reposts, Follows (deduplicated via upsert on toggle), Replies (`Replying to @handle`), `@grok` replies + unread tint + `"Mark all read"`.
 7. **`Bookmarks.tsx`** — Chronological saved posts with quick unbookmark.
-8. **`Profile.tsx`** — Initials `AvatarBadge` (works for both human users and viewable AI profiles `@grok`/`@gemini`/`@groq`/`@openrouter`), bio, join date, follower/following counts, Follow/Unfollow or Edit Profile modal, `Posts` / `Replies` / `Likes` tabs.
-9. **`Grok.tsx`** — Command Center: live 3-state provider health (`CLOSED`/`OPEN`/`HALF_OPEN` + cooldown), `AIMessageMeta` aggregates (routing split, avg latency, cache hits, tokens saved), recent routing decisions table, and **Test Router** box (`POST /api/grok/test-route` with optional `parentPostId`).
+8. **`Profile.tsx`** — Initials `AvatarBadge` (works for both human users and viewable AI profiles `@grok`/`@gemini`/`@groq`/`@openrouter`), verified blue `BadgeCheck` for official campus bodies, full flair chips (`hostel`, `branch`, `yearLabel`), owner-only `rollNumber` badge (`"Only visible to you"`), bio, join date, follower/following counts, Follow/Unfollow or Edit Profile modal (with `Hostel`/`Branch`/`Year` dropdowns), `Posts` / `Replies` / `Likes` tabs (AI profiles default to `Replies` in a single request).
+9. **`Grok.tsx`** — Command Center: live 3-state provider health (`CLOSED`/`OPEN`/`HALF_OPEN` + cooldown), `AIMessageMeta` aggregates (routing split, avg latency, cache hits, tokens saved), recent routing decisions table, and **Test Router** box with IITG sample prompts (`POST /api/grok/test-route` with optional `parentPostId`).
 
 ### 6.5 Full-Spec UX Details
 * **Optimistic UI:** Like, Repost, Bookmark, and Follow update immediately; roll back with toast on request failure.
-* **Composer Polish:** Circular SVG 280-char progress ring (amber at 260, `#F4212E` over 280), `@` / `#` autocomplete popover prioritizing `@grok`, `@groq`, `@gemini`, `@openrouter` plus matching users / trending hashtags (arrow keys + Enter/Tab), and a subtle `@grok` quick-tag chip.
-* **Keyboard Shortcuts (`useKeyboardShortcuts.ts`):** Disabled inside `<input>`, `<textarea>`, `contentEditable`: `N` (focus composer), `/` (search), `J`/`K` (move post focus ring), `L` (like focused post), `Esc` (close modals/popovers/clear focus).
+* **Composer Polish:** Circular SVG 280-char progress ring (amber at 260, `#F4212E` over 280), horizontal channel selector on root composers (hidden on replies), `@` / `#` autocomplete popover prioritizing `@grok`, `@groq`, `@gemini`, `@openrouter` plus matching users / trending hashtags (arrow keys + Enter/Tab), and a subtle `@grok` quick-tag chip.
+* **Modal Accessibility (`useModalFocusTrap.ts`):** Traps `Tab`/`Shift+Tab` inside open dialogs (`AppShell` composer, `QuoteModal`, `ConfirmModal`) and restores focus to the opener on close.
+* **Keyboard Shortcuts (`useKeyboardShortcuts.ts`):** Disabled inside `<input>`, `<textarea>`, `contentEditable`: `N` (open/focus composer), `/` (search), `J`/`K` (move post focus ring), `L` (like focused post), `Esc` (close modals/popovers/clear focus).
 
 ---
 
@@ -700,12 +761,14 @@ AI_SUMMARIZER_MAX_PER_MIN=6
 VITE_API_TARGET=http://localhost:5000
 ```
 
-### 2-Day Execution Schedule (Dec 18 – Dec 19)
-* **Day 1 (Dec 18) — Foundations, Stage 1 UI, and Stage 2+3 Core Backend:**
-  * **Block 1 (Repo & Workspace):** Remove `backend/src/store/`, configure npm workspaces (`shared/`, `backend/`, `frontend/`), `tsconfig.base.json`, migrate starter `.js`/`.jsx` → `.ts`/`.tsx`, update `docker-compose.yml` + Dockerfiles for root `@shared` context, untrack `AGENTS.md`/`CLAUDE.md`, sync `.env.example`.
-  * **Block 2 (Stage 1 Frontend on `@shared` Mocks):** Install Tailwind CSS, build X Light Theme tokens, responsive 3-column `AppShell`, all 9 screens (`Auth`, `Onboarding`, `Home`, `PostDetail`, `Explore`, `Notifications`, `Bookmarks`, `Profile`, `Grok`), 2-option Repost/Quote menu, thread spine connectors, `@`/`#` autocomplete, keyboard shortcuts.
-  * **Block 3 (Stage 2+3 Backend + Frontend Wiring):** Mongoose schemas (`User`, `Post`, `Notification`, `AIMessageMeta`), `bcryptjs` auth, Zod `.strict()`, REST endpoints, immutable snapshot *For You* feed, self-pruning tombstones, `seed.ts` + `seed.js` shim, wire frontend API + optimistic UI.
-* **Day 2 (Dec 19) — Stage 4 `@grok`, Stage 5 Redis, Tests & Submission Polish:**
-  * **Block 4 (Stage 4 `@grok` Engine):** `parsers.ts`, `security.ts`, `router.ts` (Coding + Reasoning → `gemini`, Quick Q&A → `groq`, Creative → `openrouter`, `+3` stickiness, Groq tiers), `context.ts`, `checkpoint.ts` (B2 + heuristic fallback), provider adapters, `aiStreamBus`, `orchestrator.ts` + `retry-ai`, `fetch` + `ReadableStream` `useSSE`, Grok X-Ray pill + `Grok` Command Center.
-  * **Block 5 (Stage 5 Redis & Resilience):** `cache.service.ts` (fail-open wrapper, immutable snapshot + `latest` pointer, trends/news/profile/telemetry caches, 3-state circuit breaker + `NX` probe lock, dual/split `ZSET` limiters, model-versioned quote-aware prompt cache).
-  * **Block 6 (Verification & Submission Deliverables):** Vitest suites (`tests/backend/` + `tests/frontend/`), fail-open verification with Redis stopped, Docker Compose smoke test, final `README.md`, generate 1–2 page `docs/architecture-note.pdf`, verify `.gitignore` / untracked files before push.
+### Completed Milestones
+* **Stages 1–5 (Core + Bonus):** TypeScript monorepo (`shared/`, `backend/`, `frontend/`), X Light Theme 9-screen UI, Mongoose + REST APIs, idempotent `seed.js`, deterministic `@grok` router + parallel multi-tagging + 2-tier `B2` checkpointed context + decoupled SSE streaming, and fail-open Redis caching / 3-state circuit breakers / Lua `ZSET` limiters.
+* **Developer Startup & Docker:** Cross-OS one-command startup (`scripts/start.mjs`, `start.sh`, `start.bat`) and interactive Docker Compose launcher (`scripts/docker-start.mjs`).
+* **Audit Fixes & Polish (PRs #7, #9, #16, #30, #35, #36, #37):**
+  * Race-safe `retryFailedPost` guard preventing overwrite of succeeded AI replies.
+  * Critical/medium/low backend & frontend bug fixes, notification upsert deduplication, non-fatal `createNotification()` error isolation.
+  * Mongoose `ObjectId` recursion guard in `idStr`.
+  * Modal focus trapping (`useModalFocusTrap`) and single-request AI profile default `Replies` tab.
+* **IITG Threads Campus Pivot (`feat/iitg-threads`, merged on `main`):**
+  * Rebranded UI/copy to **IITG Threads**, added 6 topic channels with channel-scoped Redis snapshot caches, structured user flairs + verified badges, synthetic roll-number directory with owner-only `rollNumber`, IITG campus prompt grounding + escaped XML `channel`/`flair`, **Campus Notices** + **Campus Trending**, and reseeded 16 campus accounts / 36 posts.
+* **Verification Baseline:** `npm run typecheck`, `npm test` (**20 test files / 140 tests**), and `npm run build` all pass on `main`.

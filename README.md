@@ -47,11 +47,47 @@ curl http://localhost:5000/api/health   # { "status": "ok", "mongo": true, "redi
 docker compose start redis
 ```
 
+## Key Features
+
+- **IITG Threads Campus Experience (X Light Theme, 3-column responsive layout):**
+  - 9 wired screens: `Auth`, `Onboarding`, `Home`, `PostDetail`, `Explore`, `Notifications`, `Bookmarks`, `Profile`, and `Grok` Command Center.
+  - **Topic channels** (`General`, `Academics`, `Hostels`, `Clubs & Fests`, `Placements`, `Lost & Found`) with composer picker, clickable `PostCard` chips, `Home`/`Explore` filter strips, and channel-scoped Redis snapshot caches.
+  - **Structured flairs & verified campus accounts:** student-editable `hostel`, `branch`, and `yearLabel` (pre-filled from roll-number lookup), display-only verified badges for official clubs/boards, and owner-only `rollNumber` privacy.
+  - **Campus Notices & Campus Trending:** right sidebar and `Explore` highlight official board/club updates and campus-scoped `#hashtag` trends.
+  - **Polish & accessibility:** optimistic UI with rollback, `@`/`#` autocomplete, keyboard shortcuts (`N`, `/`, `J`/`K`, `L`, `Esc`), `useModalFocusTrap` for modals, 25s `"Show N new posts"` polling, and AI profiles defaulting to the `Replies` tab.
+- **`@grok` Multi-LLM Engine (distinct from direct `@groq`):**
+  - Parallel multi-tagging (up to 2 unique AI tags per post; fenced code blocks ignored).
+  - Deterministic `<1ms` auto-router (`@grok`) with soft `+3` branch stickiness, Groq `fast`/`reason` tiering, and transparent `GrokXRayPill` inspection.
+  - 2-tier tree-safe context window with branch-local `B2` checkpoints (LLM + heuristic fallback), always-peek top siblings, IITG campus prompt grounding with anti-hallucination guardrail, and escaped XML framing (`channel` + author `flair`).
+  - Decoupled SSE streaming (`aiStreamBus`) with 60s replay buffer, trigger-author-only persisted failed replies, and race-safe `retry-ai`.
+- **Redis Resilience & Security:**
+  - Fail-open Redis wrapper (`feed:foryou:snapshot:<id>`, channel-scoped `latest` pointers, trends/profile/telemetry caches, quote-aware prompt cache, 3-state circuit breaker with `NX` single-probe lock, and atomic Lua `ZSET` sliding-window limiters).
+  - Self-pruning soft-delete tombstones, `bcryptjs` hashing (`select: false`), Zod `.strict()`, regex escaping, `64kb` body cap, locked CORS, and safe React text/link rendering (no raw HTML).
+
+## Project Layout
+
+```text
+shared/    # @shared DTOs, channel/flair constants, and Zod .strict() schemas
+backend/   # Express + Mongoose + Redis + @grok multi-LLM orchestrator (seed.js -> src/seed.ts)
+frontend/  # React + Vite + Tailwind CSS Light Theme UI (9 screens + hooks/context)
+tests/     # Vitest unit/component suites (20 files, 140 tests)
+scripts/   # Cross-OS local launcher (start.mjs) and Docker launcher (docker-start.mjs)
+docs/      # DESIGN.md, IITG Threads spec/plans, PS.pdf, archived review report
+```
+
 ## Scripts
 
 ```bash
-npm run typecheck
-npm test
-npm run build
-npm run seed
+npm run start:all     # Cross-OS one-command local startup
+npm run start:docker  # Interactive Docker Compose launcher
+npm run dev           # Frontend :5173 + backend :5000 (requires MongoDB; Redis optional)
+npm run typecheck     # Typecheck shared, backend, and frontend
+npm test              # Vitest suite (20 test files, 140 tests)
+npm run build         # Build shared, backend, and frontend
+npm run seed          # Idempotent seed (16 accounts, 36 campus posts)
 ```
+
+## Documentation
+
+- [docs/DESIGN.md](docs/DESIGN.md) — master architecture, schemas, API contracts, `@grok` engine, Redis keys, and UI spec.
+- [docs/superpowers/specs/2026-12-23-iitg-threads-design.md](docs/superpowers/specs/2026-12-23-iitg-threads-design.md) — IITG Threads campus pivot spec.
