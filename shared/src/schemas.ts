@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  POST_CHANNELS,
+  STUDENT_BRANCHES,
+  STUDENT_HOSTELS,
+  STUDENT_YEARS,
+} from './dtos';
 
 export const RESERVED_HANDLES = new Set([
   'grok',
@@ -14,13 +20,27 @@ export const RESERVED_HANDLES = new Set([
   'onboarding',
   'admin',
   'system',
+  'channels',
+  'threads',
+  'iitg',
+  'settings',
 ]);
 
 const HANDLE_REGEX = /^[a-z0-9_]{3,20}$/;
 const USERNAME_REGEX = /^[a-z0-9_.-]{3,30}$/;
+export const ROLL_NUMBER_REGEX = /^[A-Z0-9]{6,12}$/;
+
+const optionalStudentHostel = z.union([z.literal(''), z.enum(STUDENT_HOSTELS)]).optional();
+const optionalStudentBranch = z.union([z.literal(''), z.enum(STUDENT_BRANCHES)]).optional();
+const optionalStudentYear = z.union([z.literal(''), z.enum(STUDENT_YEARS)]).optional();
 
 export const signupSchema = z
   .object({
+    rollNumber: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(ROLL_NUMBER_REGEX, 'Roll number must be 6-12 letters or digits'),
     username: z
       .string()
       .trim()
@@ -48,6 +68,9 @@ export const onboardingSchema = z
       .refine((value) => !RESERVED_HANDLES.has(value), 'This handle is reserved'),
     bio: z.string().trim().max(160).default(''),
     followUserIds: z.array(z.string().trim().min(1)).max(50).default([]),
+    hostel: optionalStudentHostel,
+    branch: optionalStudentBranch,
+    yearLabel: optionalStudentYear,
   })
   .strict();
 
@@ -55,16 +78,28 @@ export const updateProfileSchema = z
   .object({
     name: z.string().trim().min(1, 'Name cannot be empty').max(50).optional(),
     bio: z.string().trim().max(160).optional(),
+    hostel: optionalStudentHostel,
+    branch: optionalStudentBranch,
+    yearLabel: optionalStudentYear,
   })
   .strict()
-  .refine((data) => data.name !== undefined || data.bio !== undefined, {
-    message: 'At least one field (name or bio) must be provided',
-  });
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.bio !== undefined ||
+      data.hostel !== undefined ||
+      data.branch !== undefined ||
+      data.yearLabel !== undefined,
+    {
+      message: 'At least one profile field must be provided',
+    },
+  );
 
 export const createPostSchema = z
   .object({
     content: z.string().trim().min(1, 'Post cannot be empty').max(280, 'Post exceeds 280 characters'),
     repostOfId: z.string().trim().min(1).optional(),
+    channel: z.enum(POST_CHANNELS).default('general'),
   })
   .strict();
 
