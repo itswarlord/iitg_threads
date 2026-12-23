@@ -200,7 +200,7 @@ export default function Explore() {
         <div
           role="group"
           aria-label="Filter search by channel"
-          className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {(['all', ...POST_CHANNELS] as const).map((item) => {
             const active = activeChannel === item;
@@ -211,7 +211,7 @@ export default function Explore() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => applyChannel(item)}
-                className={`shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold transition-colors ${
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                   active
                     ? 'bg-[#0F1419] text-white'
                     : 'bg-[#EFF3F4] text-[#536471] hover:bg-[#E1E8ED]'
@@ -302,9 +302,15 @@ export default function Explore() {
           title={
             activeQuery
               ? `No results for "${activeQuery}"`
-              : `No posts in ${CHANNEL_META[activeChannel as PostChannel].label} yet`
+              : filterType === 'users'
+                ? 'Enter a search term to filter people'
+                : `No posts in ${CHANNEL_META[activeChannel as PostChannel].label} yet`
           }
-          description="Try a different keyword, channel, @handle, or #hashtag."
+          description={
+            !activeQuery && filterType === 'users'
+              ? 'Switch to All or Posts to browse this channel, or search a name, @handle, hostel, or branch.'
+              : 'Try a different keyword, channel, @handle, or #hashtag.'
+          }
           action={
             <button
               type="button"

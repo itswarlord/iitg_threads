@@ -153,7 +153,7 @@ export default function Home() {
       <div
         role="group"
         aria-label="Filter feed by channel"
-        className="flex items-center gap-1.5 overflow-x-auto border-b border-[#EFF3F4] bg-white px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex items-center gap-1 overflow-x-auto border-b border-[#EFF3F4] bg-white px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {(['all', ...POST_CHANNELS] as const).map((item) => {
           const active = channel === item;
@@ -164,7 +164,7 @@ export default function Home() {
               type="button"
               aria-pressed={active}
               onClick={() => switchChannel(item)}
-              className={`shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold transition-colors ${
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                 active
                   ? 'bg-[#0F1419] text-white'
                   : 'bg-[#EFF3F4] text-[#536471] hover:bg-[#E1E8ED]'

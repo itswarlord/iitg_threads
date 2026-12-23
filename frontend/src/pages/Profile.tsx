@@ -121,7 +121,11 @@ export default function Profile() {
   }, [editOpen]);
 
   const isOwner = Boolean(user && profileUser && user.id === profileUser.id);
-  const displayUser = isOwner && user ? { ...user, ...profileUser! } : profileUser;
+  const displayUser = profileUser
+    ? isOwner && user?.rollNumber
+      ? { ...profileUser, rollNumber: user.rollNumber }
+      : profileUser
+    : null;
 
   const tabPosts = postIds
     .map((id) => postsById[id])
