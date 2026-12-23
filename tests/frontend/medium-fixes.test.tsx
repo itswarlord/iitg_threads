@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { PostDTO, UserDTO } from '@shared';
 import App from '../../frontend/src/App';
 import { PostComposer } from '../../frontend/src/components/post/PostComposer';
-import { AuthProvider } from '../../frontend/src/context/AuthContext';
+import { AuthProvider, useAuth } from '../../frontend/src/context/AuthContext';
 import { FeedProvider, useFeed } from '../../frontend/src/context/FeedContext';
 import { usePolling } from '../../frontend/src/hooks/usePolling';
 
@@ -240,5 +240,72 @@ describe('Medium frontend fixes (#18, #19, #20)', () => {
     fireEvent.change(searchInput, { target: { value: '' } });
     expect(within(main).queryByText('Second query result')).toBeNull();
     expect(within(main).getByText('Today’s News')).toBeTruthy();
+  });
+
+  it('refreshes trends on hashtagged reply and on post delete', async () => {
+    window.localStorage.setItem('x_clone_user_id', viewer.id);
+    const parent = makePost('p-parent', 'Parent post', '2026-12-18T08:00:00.000Z');
+    const plainReply: PostDTO = {
+      ...makePost('p-r1', 'Plain reply', '2026-12-18T08:01:00.000Z'),
+      parentPostId: parent.id,
+      rootPostId: parent.id,
+    };
+    const tagReply: PostDTO = {
+      ...makePost('p-r2', 'Reply #vitest', '2026-12-18T08:02:00.000Z'),
+      parentPostId: parent.id,
+      rootPostId: parent.id,
+      hashtags: ['vitest'],
+    };
+
+    let trendsCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.pathname === '/api/auth/me') return jsonRes({ user: viewer });
+      if (url.pathname === '/api/users/suggestions') return jsonRes({ users: [] });
+      if (url.pathname === '/api/notifications') return jsonRes({ notifications: [], unreadCount: 0 });
+      if (url.pathname === '/api/trends') {
+        trendsCalls += 1;
+        return jsonRes({ trends: [], news: [] });
+      }
+      if (url.pathname === `/api/posts/${parent.id}/reply` && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return jsonRes({
+          post: String(body.content).includes('#vitest') ? tagReply : plainReply,
+          aiPending: [],
+        }, 201);
+      }
+      if (url.pathname === `/api/posts/${tagReply.id}` && method === 'DELETE') {
+        return jsonRes({ deletedId: tagReply.id, mode: 'hard' });
+      }
+      return jsonRes({}, 404);
+    });
+
+    const { result } = renderHook(() => ({ auth: useAuth(), feed: useFeed() }), {
+      wrapper: ({ children }) => (
+        <AuthProvider>
+          <FeedProvider>{children}</FeedProvider>
+        </AuthProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(result.current.auth.user?.id).toBe(viewer.id);
+      expect(trendsCalls).toBe(1);
+    });
+    await act(async () => {
+      await result.current.feed.replyToPost(parent.id, 'Plain reply');
+    });
+    expect(trendsCalls).toBe(1);
+
+    await act(async () => {
+      await result.current.feed.replyToPost(parent.id, 'Reply #vitest');
+    });
+    await waitFor(() => expect(trendsCalls).toBe(2));
+
+    await act(async () => {
+      await result.current.feed.deletePost(tagReply.id);
+    });
+    await waitFor(() => expect(trendsCalls).toBe(3));
   });
 });

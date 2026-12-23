@@ -12,6 +12,7 @@ import { PostCard } from '../components/post/PostCard';
 import { QuoteModal } from '../components/post/QuoteModal';
 import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { usePostActions } from '../hooks/usePostActions';
 
 export default function Profile() {
@@ -28,6 +29,8 @@ export default function Profile() {
   const [loading, setLoading] = useState(true);
   const userPickedTabRef = useRef(false);
   const loadedHandleRef = useRef<string | null>(null);
+  const skipTabFetchRef = useRef<'posts' | 'replies' | 'likes' | null>(null);
+  const editModalRef = useRef<HTMLFormElement>(null);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
@@ -35,11 +38,14 @@ export default function Profile() {
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useModalFocusTrap(editOpen, editModalRef);
+
   useEffect(() => {
     const cleanHandle = handle.trim().replace(/^@/, '');
     if (!cleanHandle) {
       loadedHandleRef.current = null;
       userPickedTabRef.current = false;
+      skipTabFetchRef.current = null;
       setProfileUser(null);
       setPostIds([]);
       setEditOpen(false);
@@ -49,45 +55,47 @@ export default function Profile() {
 
     const handleKey = cleanHandle.toLowerCase();
     if (loadedHandleRef.current !== handleKey) {
+      loadedHandleRef.current = handleKey;
       userPickedTabRef.current = false;
+      skipTabFetchRef.current = null;
       setProfileUser(null);
       setPostIds([]);
       setEditOpen(false);
-      if (tab !== 'posts') {
-        setLoading(true);
-        setTab('posts');
-        return;
-      }
-      loadedHandleRef.current = handleKey;
+    } else if (skipTabFetchRef.current === tab) {
+      skipTabFetchRef.current = null;
+      return;
     }
 
     let cancelled = false;
-    let redirecting = false;
     setLoading(true);
+    const url = userPickedTabRef.current
+      ? `/api/users/${encodeURIComponent(cleanHandle)}?tab=${tab}`
+      : `/api/users/${encodeURIComponent(cleanHandle)}`;
     (async () => {
       try {
-        const res = await apiRequest<{ user: UserDTO; posts: PostDTO[] }>(
-          `/api/users/${encodeURIComponent(cleanHandle)}?tab=${tab}`,
-        );
+        const res = await apiRequest<{
+          user: UserDTO;
+          posts: PostDTO[];
+          tab?: 'posts' | 'replies' | 'likes';
+        }>(url);
         if (cancelled) return;
-        // AI accounts only create replies (parentPostId !== null), so default them to Replies once per visit.
-        if (res.user.isAI && !userPickedTabRef.current && tab === 'posts') {
-          redirecting = true;
-          userPickedTabRef.current = true;
-          setProfileUser(res.user);
-          setTab('replies');
-          return;
-        }
         ingestPosts(res.posts);
         setProfileUser(res.user);
         setPostIds(res.posts.map((p) => p.id));
+        if (!userPickedTabRef.current) {
+          const resolvedTab = res.tab ?? (res.user.isAI ? 'replies' : 'posts');
+          if (resolvedTab !== tab) {
+            skipTabFetchRef.current = resolvedTab;
+            setTab(resolvedTab);
+          }
+        }
       } catch {
         if (!cancelled) {
           setProfileUser(null);
           setPostIds([]);
         }
       } finally {
-        if (!cancelled && !redirecting) {
+        if (!cancelled) {
           setLoading(false);
         }
       }
@@ -357,6 +365,7 @@ export default function Profile() {
               onClick={() => setEditOpen(false)}
             >
               <form
+                ref={editModalRef}
                 onSubmit={handleSaveProfile}
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-[520px] overflow-hidden rounded-2xl bg-white shadow-2xl"

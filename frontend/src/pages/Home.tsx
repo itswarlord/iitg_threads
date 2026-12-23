@@ -115,6 +115,9 @@ export default function Home() {
         const target = feedPosts[focusedIndex];
         if (target) actions.handleLike(target.id);
       }}
+      onEnterShortcut={() => {
+        if (focusedPostId) navigate(`/post/${focusedPostId}`);
+      }}
       onEscapeShortcut={() => setFocusedIndex(null)}
     >
       <div className="sticky top-[57px] z-10 grid grid-cols-2 border-b border-[#EFF3F4] bg-white/90 backdrop-blur-md md:top-0">

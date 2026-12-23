@@ -36,17 +36,28 @@ function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+const TOGGLE_NOTIFICATION_TYPES = new Set<NotificationType>(['like', 'repost', 'follow']);
+
 export async function createNotification(input: CreateNotificationInput): Promise<void> {
   const { recipientId, actorId, type, postId = null } = input;
   if (recipientId === actorId) return;
 
   try {
-    await NotificationModel.create({
-      recipient: recipientId,
-      actor: actorId,
-      type,
-      post: postId,
-    });
+    if (TOGGLE_NOTIFICATION_TYPES.has(type)) {
+      // timestamps: { createdAt: false } prevents Mongoose from moving createdAt to $setOnInsert.
+      await NotificationModel.findOneAndUpdate(
+        { recipient: recipientId, actor: actorId, type, post: postId },
+        { $set: { read: false, createdAt: new Date() } },
+        { upsert: true, timestamps: { createdAt: false } },
+      );
+    } else {
+      await NotificationModel.create({
+        recipient: recipientId,
+        actor: actorId,
+        type,
+        post: postId,
+      });
+    }
   } catch (err) {
     logger.warn('[ERROR]', 'Failed to create notification', {
       type,

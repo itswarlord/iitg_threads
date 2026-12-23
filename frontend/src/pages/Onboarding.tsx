@@ -22,6 +22,10 @@ export default function Onboarding() {
   const suggestedAccounts = suggestions.filter((candidate) => candidate.id !== user?.id).slice(0, 6);
 
   useEffect(() => {
+    document.title = 'Set up profile / X Clone';
+  }, []);
+
+  useEffect(() => {
     if (preselected || suggestedAccounts.length === 0) return;
     const grokAccount = suggestedAccounts.find((candidate) => candidate.handle === 'grok');
     if (grokAccount) {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockNotif = {
   create: vi.fn(),
+  findOneAndUpdate: vi.fn(),
   find: vi.fn(),
   countDocuments: vi.fn(),
   updateMany: vi.fn(),
@@ -13,6 +14,8 @@ let lastLimit = 0;
 vi.mock('../../backend/src/models/Notification', () => ({
   NotificationModel: {
     create: (doc: unknown) => mockNotif.create(doc),
+    findOneAndUpdate: (filter: unknown, update: unknown, opts: unknown) =>
+      mockNotif.findOneAndUpdate(filter, update, opts),
     countDocuments: (filter: unknown) => mockNotif.countDocuments(filter),
     updateMany: (filter: unknown, update: unknown) => mockNotif.updateMany(filter, update),
     find: (filter: unknown) => {
@@ -42,22 +45,31 @@ describe('backend/src/services/notification.service.ts', () => {
     lastLimit = 0;
   });
 
-  it('skips self-notifications and persists valid notifications', async () => {
+  it('skips self-notifications, deduplicates toggle notifications, and creates non-toggle notifications', async () => {
     await createNotification({ recipientId: 'u1', actorId: 'u1', type: 'like', postId: 'p1' });
+    expect(mockNotif.findOneAndUpdate).not.toHaveBeenCalled();
     expect(mockNotif.create).not.toHaveBeenCalled();
 
     await createNotification({ recipientId: 'u1', actorId: 'u2', type: 'follow' });
+    expect(mockNotif.findOneAndUpdate).toHaveBeenCalledWith(
+      { recipient: 'u1', actor: 'u2', type: 'follow', post: null },
+      { $set: { read: false, createdAt: expect.any(Date) } },
+      { upsert: true, timestamps: { createdAt: false } },
+    );
+    expect(mockNotif.create).not.toHaveBeenCalled();
+
+    await createNotification({ recipientId: 'u1', actorId: 'u2', type: 'reply', postId: 'p1' });
     expect(mockNotif.create).toHaveBeenCalledWith({
       recipient: 'u1',
       actor: 'u2',
-      type: 'follow',
-      post: null,
+      type: 'reply',
+      post: 'p1',
     });
   });
 
   it('swallows persistence errors and logs a warning without failing callers', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    mockNotif.create.mockRejectedValueOnce(new Error('db write failed'));
+    mockNotif.findOneAndUpdate.mockRejectedValueOnce(new Error('db write failed'));
 
     await expect(
       createNotification({ recipientId: 'u1', actorId: 'u2', type: 'like', postId: 'p1' }),

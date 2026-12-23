@@ -68,6 +68,7 @@ export function stripLeadingSpeakerTag(text: string): string {
 function createLeadingTagStripper(emit: (chunk: string) => void): {
   push: (chunk: string) => boolean;
   flush: () => void;
+  reset: () => void;
 } {
   let decided = false;
   let head = '';
@@ -119,6 +120,9 @@ function createLeadingTagStripper(emit: (chunk: string) => void): {
     },
     flush() {
       flushHead();
+    },
+    reset() {
+      if (!decided) head = '';
     },
   };
 }
@@ -1000,6 +1004,7 @@ class Orchestrator {
               systemPrompt: activeCtx.systemPrompt,
               messages: activeCtx.messages,
               timeoutMs: env.AI_TIMEOUT_MS,
+              onAttemptReset: () => stripper.reset(),
             },
             (rawChunk) => stripper.push(rawChunk),
           );

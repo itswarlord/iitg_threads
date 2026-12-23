@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -21,13 +22,8 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    return () => {
-      if (prevFocused?.isConnected) prevFocused.focus();
-    };
-  }, [open]);
+  const modalRef = useRef<HTMLDivElement>(null);
+  useModalFocusTrap(open, modalRef);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +51,7 @@ export function ConfirmModal({
       }}
     >
       <div
+        ref={modalRef}
         className="w-full max-w-[320px] rounded-2xl bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >

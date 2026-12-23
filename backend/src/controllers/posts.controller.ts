@@ -56,29 +56,16 @@ async function loadAncestors(
 ): Promise<PostDTO[]> {
   if (!focal.parentPostId) return [];
 
-  const threadMap = new Map<string, SerializablePost>();
-  if (focal.rootPostId) {
-    const threadDocs = (await PostModel.find({
-      $or: [{ _id: focal.rootPostId }, { rootPostId: focal.rootPostId }],
-    })
-      .populate(POST_POPULATE_PATHS)
-      .lean()) as unknown as SerializablePost[];
-    for (const doc of threadDocs) {
-      threadMap.set(String(doc._id), doc);
-    }
-  }
-
   const ancestors: PostDTO[] = [];
   const visited = new Set<string>([String(focal._id)]);
   let currentParentId: unknown = focal.parentPostId;
 
   for (let depth = 0; depth < MAX_ANCESTOR_DEPTH && currentParentId; depth += 1) {
     const parentIdStr = String(currentParentId);
-    if (visited.has(parentIdStr)) break;
+    if (visited.has(parentIdStr) || !mongoose.isValidObjectId(parentIdStr)) break;
     visited.add(parentIdStr);
 
-    const doc =
-      threadMap.get(parentIdStr) ?? (await fetchPopulatedPostById(parentIdStr));
+    const doc = await fetchPopulatedPostById(parentIdStr);
     if (!doc) break;
 
     const isHiddenFailed =

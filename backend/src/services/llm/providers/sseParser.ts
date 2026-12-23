@@ -141,11 +141,17 @@ export async function executeProviderWithFallback(params: {
   timeoutMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
   onDelta: (chunk: string) => boolean | void;
+  onReset?: () => void;
   streamCall: (signal: AbortSignal, emitChunk: (chunk: string) => void) => Promise<LLMResult>;
   nonStreamCall: (signal: AbortSignal) => Promise<LLMResult>;
 }): Promise<LLMResult> {
   const timeoutMs = params.timeoutMs ?? env.AI_TIMEOUT_MS;
   let emittedAnyChunk = false;
+  let attempt = 0;
+
+  const resetBuffered = () => {
+    if (!emittedAnyChunk) params.onReset?.();
+  };
 
   const runWithAbort = async <T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     const controller = new AbortController();
@@ -162,6 +168,8 @@ export async function executeProviderWithFallback(params: {
 
   return withRetry(
     async () => {
+      if (attempt > 0) resetBuffered();
+      attempt += 1;
       try {
         return await runWithAbort((signal) =>
           params.streamCall(signal, (chunk) => {
@@ -184,6 +192,7 @@ export async function executeProviderWithFallback(params: {
           throw classified;
         }
 
+        resetBuffered();
         const fallbackResult = await runWithAbort((signal) => params.nonStreamCall(signal));
         if (fallbackResult.content && params.onDelta(fallbackResult.content) !== false) {
           emittedAnyChunk = true;
@@ -267,6 +276,7 @@ export async function runOpenAICompatStream(params: {
     timeoutMs: params.req.timeoutMs,
     sleepFn: params.sleepFn,
     onDelta: params.onDelta,
+    onReset: params.req.onAttemptReset,
     streamCall: async (signal, emitChunk) => {
       const res = await postChat(true, signal);
       if (!res.body) {

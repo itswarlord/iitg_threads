@@ -1232,6 +1232,54 @@ describe('orchestrator multi-tag execution, failover, failure persistence & retr
     expect(snap?.finalPost?.aiMeta?.fallbackUsed).toBe(true);
     expect(snap?.finalPost?.content).toBe('Clean fallback reply');
   });
+
+  it('discards buffered partial leading tag when onAttemptReset fires inside the same generateStream call', async () => {
+    const { deps } = createInMemoryOrchestratorDeps({
+      configuredProviders: new Set(['gemini']),
+      adapters: {
+        gemini: {
+          provider: 'gemini',
+          isConfigured: () => true,
+          resolveModel: () => 'gemini-2.5-flash',
+          generateStream: async (req, onDelta) => {
+            expect(onDelta('[')).toBe(false);
+            req.onAttemptReset?.();
+            expect(onDelta('Recovered clean answer')).toBe(true);
+            return {
+              content: 'Recovered clean answer',
+              modelUsed: 'gemini-2.5-flash',
+              promptTokens: 10,
+              completionTokens: 4,
+            };
+          },
+        },
+      },
+    });
+
+    const pending = await orchestrator.triggerForPost(
+      {
+        post: {
+          _id: 'post-reset-partial-tag',
+          author: { handle: 'alice', name: 'Alice', isAI: false },
+          content: '@gemini explain closures',
+          parentPostId: null,
+          rootPostId: null,
+          repostOf: null,
+        },
+        triggerAuthorId: 'user-1',
+        triggerAuthorHandle: 'alice',
+        aiTags: ['gemini'],
+        clientIp: '127.0.0.1',
+      },
+      deps,
+    );
+    await orchestrator.waitForIdle();
+
+    const snap = aiStreamBus.getSnapshot(pending[0].pendingId);
+    expect(snap?.finalPost?.aiStatus).toBe('ok');
+    expect(snap?.buffer).toBe('Recovered clean answer');
+    expect(snap?.finalPost?.content).toBe('Recovered clean answer');
+  });
 });
 
 describe('streamPostAI & testGrokRoute controllers', () => {

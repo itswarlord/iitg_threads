@@ -143,10 +143,12 @@ describe('backend/src/services/llm/providers/sseParser.ts', () => {
       promptTokens: 5,
       completionTokens: 3,
     }));
+    const onResetFallback = vi.fn();
     const bufferedRes = await executeProviderWithFallback({
       provider: 'groq',
       sleepFn: async () => {},
       onDelta: () => false,
+      onReset: onResetFallback,
       streamCall: async (_sig, emitChunk) => {
         emitChunk('[@groq]: ');
         throw new ProviderError({
@@ -161,6 +163,42 @@ describe('backend/src/services/llm/providers/sseParser.ts', () => {
     });
     expect(bufferedRes.content).toBe('recovered-from-buffered');
     expect(nonStreamAfterBuffered).toHaveBeenCalledTimes(1);
+    expect(onResetFallback).toHaveBeenCalledTimes(1);
+
+    const onResetRetry = vi.fn();
+    let retryAttempt = 0;
+    const retriedRes = await executeProviderWithFallback({
+      provider: 'gemini',
+      sleepFn: async () => {},
+      onDelta: (chunk) => (chunk === '[' ? false : true),
+      onReset: onResetRetry,
+      streamCall: async (_sig, emitChunk) => {
+        retryAttempt += 1;
+        if (retryAttempt === 1) {
+          emitChunk('[');
+          throw new ProviderError({
+            provider: 'gemini',
+            kind: 'timeout',
+            message: 'timed out after partial prefix',
+            retryable: true,
+            countsTowardCircuit: true,
+          });
+        }
+        emitChunk('Clean retry reply');
+        return {
+          content: 'Clean retry reply',
+          modelUsed: 'gemini-2.5-flash',
+          promptTokens: 5,
+          completionTokens: 3,
+        };
+      },
+      nonStreamCall: async () => {
+        throw new Error('non-stream must not run on timeout');
+      },
+    });
+    expect(retriedRes.content).toBe('Clean retry reply');
+    expect(retryAttempt).toBe(2);
+    expect(onResetRetry).toHaveBeenCalledTimes(1);
   });
 
   it('throws ProviderError cleanly for mid-stream error JSON and malformed SSE payloads', () => {

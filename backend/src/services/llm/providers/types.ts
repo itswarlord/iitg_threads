@@ -9,6 +9,7 @@ export interface LLMRequest {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  onAttemptReset?: () => void;
 }
 
 export interface LLMResult {

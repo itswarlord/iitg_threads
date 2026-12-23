@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingAIReplyDTO, PostDTO } from '@shared';
 import { useDebounce } from '../../frontend/src/hooks/useDebounce';
 import { useKeyboardShortcuts } from '../../frontend/src/hooks/useKeyboardShortcuts';
+import { useModalFocusTrap } from '../../frontend/src/hooks/useModalFocusTrap';
 import { usePolling } from '../../frontend/src/hooks/usePolling';
 import { useSSE } from '../../frontend/src/hooks/useSSE';
 import {
@@ -247,6 +249,7 @@ describe('frontend hooks', () => {
       onNext: vi.fn(),
       onPrev: vi.fn(),
       onLike: vi.fn(),
+      onEnter: vi.fn(),
       onEscape: vi.fn(),
     };
 
@@ -257,22 +260,93 @@ describe('frontend hooks', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true }));
     expect(handlers.onCompose).toHaveBeenCalledTimes(1);
     expect(handlers.onSearch).toHaveBeenCalledTimes(1);
     expect(handlers.onNext).toHaveBeenCalledTimes(1);
     expect(handlers.onPrev).toHaveBeenCalledTimes(1);
     expect(handlers.onLike).toHaveBeenCalledTimes(1);
+    expect(handlers.onEnter).toHaveBeenCalledTimes(1);
 
     const input = document.createElement('input');
-    document.body.appendChild(input);
+    const button = document.createElement('button');
+    const link = document.createElement('a');
+    link.href = 'https://example.com';
+    const roleBtn = document.createElement('div');
+    roleBtn.setAttribute('role', 'button');
+    const roleLink = document.createElement('div');
+    roleLink.setAttribute('role', 'link');
+    document.body.append(input, button, link, roleBtn, roleLink);
+
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    roleBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    roleLink.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(handlers.onCompose).toHaveBeenCalledTimes(1);
+    expect(handlers.onEnter).toHaveBeenCalledTimes(1);
     expect(handlers.onEscape).toHaveBeenCalledTimes(1);
+
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(handlers.onEnter).toHaveBeenCalledTimes(1);
+
     input.remove();
+    button.remove();
+    link.remove();
+    roleBtn.remove();
+    roleLink.remove();
+    modal.remove();
 
     unmount();
+  });
+
+  it('useModalFocusTrap traps Tab/Shift+Tab cycling and restores trigger focus on close', () => {
+    function ModalHarness() {
+      const [open, setOpen] = useState(false);
+      const modalRef = useRef<HTMLDivElement>(null);
+      useModalFocusTrap(open, modalRef);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open modal
+          </button>
+          {open && (
+            <div role="dialog" aria-modal="true" ref={modalRef}>
+              <button type="button">First</button>
+              <button type="button" onClick={() => setOpen(false)}>
+                Last
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    render(<ModalHarness />);
+    const trigger = screen.getByRole('button', { name: 'Open modal' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const first = screen.getByRole('button', { name: 'First' });
+    const last = screen.getByRole('button', { name: 'Last' });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.click(last);
+    expect(document.activeElement).toBe(trigger);
+    cleanup();
   });
 
   it('usePostActions guards guest actions, checks ownership on canDelete, and navigates cleanly', async () => {

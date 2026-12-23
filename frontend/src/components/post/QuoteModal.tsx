@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { PostDTO } from '@shared';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { useToast } from '../common/Toast';
 import { PostComposer } from './PostComposer';
 
@@ -19,14 +20,9 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
   const { showToast } = useToast();
 
   const isOpen = Boolean(post);
+  const modalRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    return () => {
-      if (prevFocused?.isConnected) prevFocused.focus();
-    };
-  }, [isOpen]);
+  useModalFocusTrap(isOpen, modalRef);
 
   useEffect(() => {
     if (!post) return;
@@ -68,6 +64,7 @@ export function QuoteModal({ post, onClose }: QuoteModalProps) {
       onClick={onClose}
     >
       <div
+        ref={modalRef}
         className="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
