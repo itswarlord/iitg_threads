@@ -1,3 +1,5 @@
+import type { UserFlairDTO } from '@shared';
+
 export function formatRelativeTime(iso: string): string {
   const date = new Date(iso);
   const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
@@ -81,4 +83,24 @@ export function getAvatarColors(
     hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
   }
   return HUMAN_AVATAR_PALETTE[hash % HUMAN_AVATAR_PALETTE.length];
+}
+
+export function formatUserFlair(
+  flair?: UserFlairDTO,
+  mode: 'compact' | 'full' = 'compact',
+): string {
+  if (!flair) return '';
+  const branch = flair.branch?.trim();
+  const hostel = flair.hostel?.trim();
+  const yearLabel = flair.yearLabel?.trim();
+
+  if (mode === 'full') {
+    return [branch, hostel, yearLabel].filter(Boolean).join(' · ');
+  }
+
+  const parts = [branch, hostel].filter(Boolean);
+  if (parts.length < 2 && yearLabel) {
+    parts.push(yearLabel);
+  }
+  return parts.join(' · ');
 }

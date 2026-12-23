@@ -1,6 +1,8 @@
-# X Clone (`@grok`)
+# IITG Threads (`@grok`)
 
-Text-only X clone (Web Track — Task A) with React, Express, TypeScript, MongoDB, Redis (fail-open), and `@grok` multi-LLM routing (Gemini / Groq / OpenRouter).
+Campus-only text-only microblogging platform for IIT Guwahati (Web Track — Task A), built with React, Express, TypeScript, MongoDB, Redis (fail-open), and `@grok` multi-LLM routing (Gemini / Groq / OpenRouter).
+
+Includes **topic channels** (`General`, `Academics`, `Hostels`, `Clubs & Fests`, `Placements`, `Lost & Found`), structured **student & club flairs** (branch, hostel, year, verified campus badges), **roll-number lookup** during sign up, **Campus Notices**, and **Campus Trending**.
 
 ## One-Command Local Startup (macOS / Linux / Windows)
 
@@ -23,8 +25,9 @@ npm run seed           # idempotent (also works via: node backend/seed.js)
 npm run dev            # frontend :5173, backend :5000
 ```
 
-Demo account: `@iitg_dev` / `password123` (or click **Fill Demo Account** on `/auth`).  
-Seeded AI accounts: `@grok` (auto-router), `@gemini`, `@groq` (direct Groq API), `@openrouter`.
+Demo login: `@iitg_dev` / `password123` (or click **Fill Demo Account** on `/auth`).  
+Sign Up sample roll numbers (unregistered synthetic directory entries): `230101042`, `240121011`, `220102019`.  
+Seeded accounts (16 total): 4 AI (`@grok` auto-router, `@gemini`, `@groq` direct Groq API, `@openrouter`), 9 verified IITG clubs/boards (`@campus_pulse`, `@acad_office`, `@swc_iitg`, `@coding_club`, `@fec_iitg`, `@tech_board`, `@sports_board`, `@hab_updates`, `@placement_cell`), and 3 students (`@iitg_dev`, `@priya_ece`, `@rohan_dsai`).
 
 ## Docker (Single Command)
 

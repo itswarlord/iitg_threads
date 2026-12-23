@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { OnboardingInput, UpdateProfileInput, UserDTO } from '@shared';
+import type { OnboardingInput, RollLookupDTO, UpdateProfileInput, UserDTO } from '@shared';
 import { ApiError, apiRequest, getStoredUserId, setStoredUserId } from '../api/client';
 
 interface AuthContextValue {
@@ -19,7 +19,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   needsOnboarding: boolean;
   login: (username: string, password: string) => Promise<UserDTO>;
-  signup: (username: string, password: string) => Promise<UserDTO>;
+  signup: (rollNumber: string, username: string, password: string) => Promise<UserDTO>;
+  lookupRoll: (rollNumber: string) => Promise<RollLookupDTO>;
   loginDemo: () => Promise<UserDTO>;
   completeOnboarding: (input: OnboardingInput) => Promise<UserDTO>;
   updateProfile: (input: UpdateProfileInput) => Promise<UserDTO>;
@@ -111,11 +112,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [refreshSuggestions],
   );
 
+  const lookupRoll = useCallback(async (rollNumber: string): Promise<RollLookupDTO> => {
+    const normalized = rollNumber.trim().toUpperCase();
+    return apiRequest<RollLookupDTO>(`/api/auth/roll/${encodeURIComponent(normalized)}`);
+  }, []);
+
   const signup = useCallback(
-    async (username: string, password: string): Promise<UserDTO> => {
+    async (rollNumber: string, username: string, password: string): Promise<UserDTO> => {
+      const normalizedRoll = rollNumber.trim().toUpperCase();
       const res = await apiRequest<{ user: UserDTO }>('/api/auth/signup', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ rollNumber: normalizedRoll, username, password }),
       });
       setStoredUserId(res.user.id);
       setUser(res.user);
@@ -269,6 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       needsOnboarding: Boolean(user && !user.onboarded),
       login,
       signup,
+      lookupRoll,
       loginDemo,
       completeOnboarding,
       updateProfile,
@@ -283,6 +291,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       signup,
+      lookupRoll,
       loginDemo,
       completeOnboarding,
       updateProfile,

@@ -13,6 +13,7 @@ import type {
   NewsItemDTO,
   NotificationDTO,
   PendingAIReplyDTO,
+  PostChannel,
   PostDTO,
   TrendDTO,
 } from '@shared';
@@ -28,6 +29,7 @@ interface FeedContextValue {
   postsById: Record<string, PostDTO>;
   feedPosts: PostDTO[];
   feedTab: 'foryou' | 'following';
+  feedChannel: PostChannel | 'all';
   feedNextCursor: string | null;
   feedLoading: boolean;
   feedLoadingMore: boolean;
@@ -40,14 +42,22 @@ interface FeedContextValue {
   notificationsLoading: boolean;
   telemetry: GrokTelemetryDTO;
   ingestPosts: (items: PostDTO[]) => void;
-  loadFeed: (tab: 'foryou' | 'following') => Promise<PostDTO[]>;
+  loadFeed: (tab: 'foryou' | 'following', channel?: PostChannel | 'all') => Promise<PostDTO[]>;
   loadMoreFeed: () => Promise<void>;
-  pollNewPostsCount: (tab: 'foryou' | 'following', sinceIso?: string) => Promise<number>;
+  pollNewPostsCount: (
+    tab: 'foryou' | 'following',
+    sinceIso?: string,
+    channel?: PostChannel | 'all',
+  ) => Promise<number>;
   loadBookmarks: () => Promise<void>;
   refreshTrends: () => Promise<void>;
   loadNotifications: () => Promise<void>;
   markNotificationsRead: (ids?: string[]) => Promise<void>;
-  createPost: (content: string, repostOfId?: string) => Promise<PostCreateResult>;
+  createPost: (
+    content: string,
+    repostOfId?: string,
+    channel?: PostChannel,
+  ) => Promise<PostCreateResult>;
   replyToPost: (parentPostId: string, content: string) => Promise<PostCreateResult>;
   deletePost: (postId: string) => Promise<{ deletedId: string; mode: 'hard' | 'tombstone' }>;
   toggleLike: (postId: string) => Promise<void>;
@@ -128,6 +138,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   postsByIdRef.current = postsById;
 
   const [feedTab, setFeedTab] = useState<'foryou' | 'following'>('foryou');
+  const [feedChannel, setFeedChannel] = useState<PostChannel | 'all'>('all');
   const [feedIds, setFeedIds] = useState<string[]>([]);
   const [feedNextCursor, setFeedNextCursor] = useState<string | null>(null);
   const [feedLoading, setFeedLoading] = useState(false);
@@ -153,6 +164,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
 
   const feedReqSeq = useRef(0);
   const feedTabRef = useRef<'foryou' | 'following'>('foryou');
+  const feedChannelRef = useRef<PostChannel | 'all'>('all');
   const feedSinceRef = useRef<string>(new Date().toISOString());
 
   const ingestPosts = useCallback((items: PostDTO[]) => {
@@ -216,8 +228,10 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       feedTabRef.current = 'foryou';
+      feedChannelRef.current = 'all';
       feedSinceRef.current = new Date().toISOString();
       setFeedTab('foryou');
+      setFeedChannel('all');
       setFeedIds([]);
       setFeedNextCursor(null);
       setBookmarkIds([]);
@@ -231,20 +245,23 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   }, [user?.id, user?.onboarded, loadNotifications]);
 
   const loadFeed = useCallback(
-    async (tab: 'foryou' | 'following'): Promise<PostDTO[]> => {
+    async (tab: 'foryou' | 'following', channel: PostChannel | 'all' = 'all'): Promise<PostDTO[]> => {
       if (!user) return [];
       const seq = ++feedReqSeq.current;
-      // Clear stale posts when switching tabs so the skeleton renders instead.
-      if (tab !== feedTabRef.current) {
+      // Clear stale posts when switching tabs or channels so the skeleton renders instead.
+      if (tab !== feedTabRef.current || channel !== feedChannelRef.current) {
         setFeedIds([]);
         setFeedNextCursor(null);
       }
       feedTabRef.current = tab;
+      feedChannelRef.current = channel;
       setFeedTab(tab);
+      setFeedChannel(channel);
       setFeedLoading(true);
       try {
+        const channelQuery = channel !== 'all' ? `&channel=${encodeURIComponent(channel)}` : '';
         const res = await apiRequest<{ posts: PostDTO[]; nextCursor: string | null }>(
-          `/api/posts/feed?tab=${tab}&limit=20`,
+          `/api/posts/feed?tab=${tab}${channelQuery}&limit=20`,
         );
         if (seq !== feedReqSeq.current) return res.posts;
         ingestPosts(res.posts);
@@ -266,8 +283,10 @@ export function FeedProvider({ children }: { children: ReactNode }) {
     const seq = feedReqSeq.current;
     setFeedLoadingMore(true);
     try {
+      const channelQuery =
+        feedChannel !== 'all' ? `&channel=${encodeURIComponent(feedChannel)}` : '';
       const res = await apiRequest<{ posts: PostDTO[]; nextCursor: string | null }>(
-        `/api/posts/feed?tab=${feedTab}&cursor=${encodeURIComponent(feedNextCursor)}&limit=20`,
+        `/api/posts/feed?tab=${feedTab}${channelQuery}&cursor=${encodeURIComponent(feedNextCursor)}&limit=20`,
       );
       if (seq !== feedReqSeq.current) return;
       ingestPosts(res.posts);
@@ -282,14 +301,21 @@ export function FeedProvider({ children }: { children: ReactNode }) {
         setFeedLoadingMore(false);
       }
     }
-  }, [user, feedTab, feedNextCursor, feedLoadingMore, ingestPosts]);
+  }, [user, feedTab, feedChannel, feedNextCursor, feedLoadingMore, ingestPosts]);
 
   const pollNewPostsCount = useCallback(
-    async (tab: 'foryou' | 'following', sinceIso?: string): Promise<number> => {
+    async (
+      tab: 'foryou' | 'following',
+      sinceIso?: string,
+      channel?: PostChannel | 'all',
+    ): Promise<number> => {
       const effectiveSince = sinceIso ?? feedSinceRef.current;
       if (!user || !effectiveSince) return 0;
+      const effectiveChannel = channel ?? feedChannelRef.current;
+      const channelQuery =
+        effectiveChannel !== 'all' ? `&channel=${encodeURIComponent(effectiveChannel)}` : '';
       const res = await apiRequest<{ newCount?: number }>(
-        `/api/posts/feed?tab=${tab}&since=${encodeURIComponent(effectiveSince)}`,
+        `/api/posts/feed?tab=${tab}${channelQuery}&since=${encodeURIComponent(effectiveSince)}`,
       );
       return res.newCount ?? 0;
     },
@@ -309,9 +335,16 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   }, [user, ingestPosts]);
 
   const createPost = useCallback(
-    async (content: string, repostOfId?: string): Promise<PostCreateResult> => {
+    async (
+      content: string,
+      repostOfId?: string,
+      channel: PostChannel = 'general',
+    ): Promise<PostCreateResult> => {
       if (!user) throw new Error('Please sign in to post');
-      const body: { content: string; repostOfId?: string } = { content: content.trim() };
+      const body: { content: string; repostOfId?: string; channel: PostChannel } = {
+        content: content.trim(),
+        channel,
+      };
       if (repostOfId) body.repostOfId = repostOfId;
 
       const res = await apiRequest<PostCreateResult>('/api/posts', {
@@ -319,11 +352,16 @@ export function FeedProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(body),
       });
       ingestPosts([res.post]);
-      setFeedIds((prev) => (prev.includes(res.post.id) ? prev : [res.post.id, ...prev]));
-      const createdMs = Date.parse(res.post.createdAt);
-      const sinceMs = Date.parse(feedSinceRef.current);
-      if (Number.isFinite(createdMs) && (!Number.isFinite(sinceMs) || createdMs > sinceMs)) {
-        feedSinceRef.current = res.post.createdAt;
+      const matchesActiveChannel =
+        feedChannelRef.current === 'all' ||
+        (res.post.channel ?? 'general') === feedChannelRef.current;
+      if (matchesActiveChannel) {
+        setFeedIds((prev) => (prev.includes(res.post.id) ? prev : [res.post.id, ...prev]));
+        const createdMs = Date.parse(res.post.createdAt);
+        const sinceMs = Date.parse(feedSinceRef.current);
+        if (Number.isFinite(createdMs) && (!Number.isFinite(sinceMs) || createdMs > sinceMs)) {
+          feedSinceRef.current = res.post.createdAt;
+        }
       }
       if (res.post.hashtags.length > 0) {
         void refreshTrends();
@@ -571,6 +609,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       postsById,
       feedPosts,
       feedTab,
+      feedChannel,
       feedNextCursor,
       feedLoading,
       feedLoadingMore,
@@ -603,6 +642,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       postsById,
       feedPosts,
       feedTab,
+      feedChannel,
       feedNextCursor,
       feedLoading,
       feedLoadingMore,

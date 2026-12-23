@@ -1,8 +1,9 @@
 import { useState, type RefObject } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { BadgeCheck, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
+import { formatUserFlair } from '../../utils/format';
 import { AvatarBadge } from '../common/AvatarBadge';
 import { FollowButton } from '../common/FollowButton';
 import { useToast } from '../common/Toast';
@@ -52,7 +53,7 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
             {news.length > 0 && (
               <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
                 <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
-                  Today’s News
+                  Campus Notices
                 </h2>
                 <div>
                   {news.slice(0, 3).map((item) => (
@@ -80,7 +81,7 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
             {trends.length > 0 && (
               <section className="overflow-hidden rounded-2xl border border-[#EFF3F4] bg-[#F7F9F9]">
                 <h2 className="px-4 pb-2 pt-3 text-[19px] font-extrabold text-[#0F1419]">
-                  What’s happening
+                  Campus Trending
                 </h2>
                 <div>
                   {trends.slice(0, 5).map((trend) => (
@@ -114,7 +115,9 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
               Who to follow
             </h2>
             <div>
-              {suggestions.slice(0, 3).map((candidate) => (
+              {suggestions.slice(0, 3).map((candidate) => {
+                const flairText = candidate.isAI ? '' : formatUserFlair(candidate.flair, 'compact');
+                return (
                 <div
                   key={candidate.id}
                   className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#EFF3F4]"
@@ -130,11 +133,20 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
                       size="md"
                     />
                     <div className="min-w-0">
-                      <div className="truncate text-[14px] font-bold text-[#0F1419]">
-                        {candidate.name}
+                      <div className="flex items-center gap-1">
+                        <span className="truncate text-[14px] font-bold text-[#0F1419]">
+                          {candidate.name}
+                        </span>
+                        {candidate.verified && (
+                          <BadgeCheck
+                            className="h-4 w-4 shrink-0 text-[#1D9BF0]"
+                            aria-label="Verified campus account"
+                          />
+                        )}
                       </div>
                       <div className="truncate text-[13px] text-[#536471]">
                         @{candidate.handle}
+                        {flairText ? ` · ${flairText}` : ''}
                       </div>
                     </div>
                   </Link>
@@ -152,7 +164,8 @@ export function RightSidebar({ searchInputRef }: RightSidebarProps) {
                     }}
                   />
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

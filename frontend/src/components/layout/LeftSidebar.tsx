@@ -46,12 +46,15 @@ export function LeftSidebar({ onComposeClick }: LeftSidebarProps) {
         <button
           type="button"
           onClick={() => navigate('/home')}
-          aria-label="X Home"
-          className="mb-2 flex h-12 w-12 items-center justify-center rounded-full text-[#0F1419] transition-colors hover:bg-[#EFF3F4]"
+          aria-label="IITG Threads Home"
+          className="mb-2 flex h-12 w-12 items-center justify-center rounded-full text-[#0F1419] transition-colors hover:bg-[#EFF3F4] xl:w-auto xl:gap-2.5 xl:px-3"
         >
-          <svg viewBox="0 0 24 24" className="h-7 w-7 fill-current" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-7 w-7 shrink-0 fill-current" aria-hidden="true">
             <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
           </svg>
+          <span className="hidden text-[19px] font-extrabold tracking-tight text-[#0F1419] xl:inline">
+            IITG Threads
+          </span>
         </button>
 
         <nav className="flex w-full flex-col items-center xl:items-stretch gap-1" aria-label="Primary">
