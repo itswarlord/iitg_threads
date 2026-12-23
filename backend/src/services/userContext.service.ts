@@ -36,8 +36,6 @@ import {
   getUserSignals,
   invalidateUserForYouLatest,
   pushUserSignal,
-  recordProviderFailure,
-  recordProviderSuccess,
   releaseUserContextLock,
 } from './cache.service';
 
@@ -61,6 +59,7 @@ export const SIGNAL_WEIGHTS: Record<UserSignalType, number> = {
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const STALE_PROCESS_MS = 10 * 60 * 1000;
 const DOSSIER_GROQ_TIMEOUT_MS = 8_000;
+const AI_HANDLES = new Set(['grok', 'gemini', 'groq', 'openrouter']);
 
 export interface RecordSignalInput {
   userId: string;
@@ -208,7 +207,8 @@ async function generateGroqDossier(prompt: string): Promise<string> {
       },
       body: JSON.stringify({
         model: env.GROQ_MODEL_FAST,
-        max_tokens: 450,
+        // Higher cap so reasoning models (e.g. gpt-oss-20b) finish thinking and emit content.
+        max_tokens: 1200,
         temperature: 0.25,
         messages: [
           {
@@ -474,17 +474,20 @@ export async function processUserContext(
 
       if (ev.targetUserId && ev.targetHandle) {
         const targetIdStr = String(ev.targetUserId);
-        const prev = authorMap.get(targetIdStr);
-        if (prev) {
-          prev.score += decayed;
-          prev.count += 1;
-        } else {
-          authorMap.set(targetIdStr, {
-            userId: targetIdStr,
-            handle: ev.targetHandle,
-            score: decayed,
-            count: 1,
-          });
+        const normTargetHandle = ev.targetHandle.trim().toLowerCase().replace(/^@/, '');
+        if (targetIdStr !== userId && !AI_HANDLES.has(normTargetHandle)) {
+          const prev = authorMap.get(targetIdStr);
+          if (prev) {
+            prev.score += decayed;
+            prev.count += 1;
+          } else {
+            authorMap.set(targetIdStr, {
+              userId: targetIdStr,
+              handle: normTargetHandle,
+              score: decayed,
+              count: 1,
+            });
+          }
         }
       }
 
@@ -523,7 +526,7 @@ export async function processUserContext(
           .lean();
         for (const f of followedUsers) {
           const fid = String(f._id);
-          if (!authorMap.has(fid)) {
+          if (fid !== userId && !authorMap.has(fid)) {
             authorMap.set(fid, { userId: fid, handle: f.handle, score: 1.5, count: 1 });
           }
         }
@@ -756,9 +759,8 @@ export async function processUserContext(
           dossierUpdatedAt = new Date();
           pendingEventsSinceDossier = 0;
           groqSucceeded = true;
-          await recordProviderSuccess('groq');
         } catch (err) {
-          await recordProviderFailure('groq', false);
+          // Do not trip the live chat circuit breaker from background dossier synthesis.
           logger.warn('[ERROR]', 'Groq dossier generation failed; preserving existing llm dossier if present', {
             userId,
             error: err instanceof Error ? err.message : String(err),
@@ -766,8 +768,8 @@ export async function processUserContext(
         }
       }
 
-      // Never overwrite an existing 'llm' dossier with 'fallback' on transient Groq errors/throttles
-      if (!groqSucceeded && currentDossierMode === 'none') {
+      // Never overwrite an existing 'llm' dossier with 'fallback', but keep fallback dossiers fresh.
+      if (!groqSucceeded && currentDossierMode !== 'llm') {
         profileMarkdown = buildFallbackMarkdown({
           handle: user.handle,
           flair,
@@ -831,7 +833,7 @@ export async function getUserContextSnippet(userId: string): Promise<UserContext
   if (profile && profile.personalizeAI === false) return null;
 
   const flairStr = [user.branch, user.hostel, user.yearLabel].filter(Boolean).join(' · ');
-  const bioExcerpt = user.bio ? clampText(escapeContextDelimiters(user.bio), 100) : '';
+  const bioExcerpt = user.bio ? clampText(escapeContextDelimiters(user.bio), 70) : '';
   const topChannels = (profile?.topChannels ?? []).slice(0, 3).map((c) => c.label);
   const topHashtags = (profile?.topHashtags ?? []).slice(0, 4).map((t) => t.label);
   const topAiCategories = (profile?.aiCategories ?? [])
@@ -840,9 +842,9 @@ export async function getUserContextSnippet(userId: string): Promise<UserContext
 
   const parts: string[] = [];
   if (flairStr) parts.push(`Campus: ${escapeContextDelimiters(flairStr)}`);
-  if (bioExcerpt) parts.push(`Bio: ${bioExcerpt}`);
   if (topChannels.length > 0) parts.push(`Channels: ${topChannels.map((c) => `#${c}`).join(', ')}`);
   if (topHashtags.length > 0) parts.push(`Topics: ${topHashtags.map((t) => `#${t}`).join(', ')}`);
+  if (bioExcerpt) parts.push(`Bio: ${bioExcerpt}`);
   if (topAiCategories.length > 0) parts.push(`AI style: ${topAiCategories.join(', ')}`);
 
   if (profile?.profileMarkdown) {
@@ -852,7 +854,7 @@ export async function getUserContextSnippet(userId: string): Promise<UserContext
       .replace(/\s+/g, ' ')
       .trim();
     if (cleanMd) {
-      parts.push(`Notes: ${clampText(escapeContextDelimiters(cleanMd), 220)}`);
+      parts.push(`Notes: ${clampText(escapeContextDelimiters(cleanMd), 180)}`);
     }
   }
 

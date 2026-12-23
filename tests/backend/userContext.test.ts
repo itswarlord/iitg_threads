@@ -121,7 +121,10 @@ vi.mock('../../backend/src/services/cache.service', async (importOriginal) => {
 });
 
 import { UserGraphEdgeModel } from '../../backend/src/models/UserGraphEdge';
-import { acquireUserContextLock } from '../../backend/src/services/cache.service';
+import {
+  acquireUserContextLock,
+  recordProviderFailure,
+} from '../../backend/src/services/cache.service';
 import {
   buildOwnerScopedEdgeKey,
   computeDecayedWeight,
@@ -402,5 +405,82 @@ describe('User Context Engine', () => {
 
     expect(bulkSpy).not.toHaveBeenCalled();
     expect(delSpy).not.toHaveBeenCalled();
+  });
+
+  it('excludes self and AI accounts from topAuthors during processing', async () => {
+    mockState.signalDocs = [
+      {
+        _id: 's-self',
+        type: 'view',
+        weight: 5,
+        targetUserId: '507f1f77bcf86cd799439011',
+        targetHandle: 'iitg_dev',
+        channel: 'academics',
+        hashtags: [],
+        createdAt: new Date(),
+      },
+      {
+        _id: 's-ai',
+        type: 'like',
+        weight: 4,
+        targetUserId: 'ai-grok-id',
+        targetHandle: 'grok',
+        channel: 'academics',
+        hashtags: [],
+        createdAt: new Date(),
+      },
+      {
+        _id: 's-human',
+        type: 'like',
+        weight: 3,
+        targetUserId: 'human-priya',
+        targetHandle: 'priya_ece',
+        channel: 'lostfound',
+        hashtags: [],
+        createdAt: new Date(),
+      },
+    ];
+
+    await processUserContext('507f1f77bcf86cd799439011');
+    const authors = (mockState.lastProfileUpdate?.topAuthors as Array<{ handle: string }>) ?? [];
+    expect(authors.map((a) => a.handle)).toEqual(['priya_ece']);
+  });
+
+  it('refreshes stale fallback dossiers without tripping the live groq circuit breaker', async () => {
+    mockState.profileDoc!.dossierMode = 'fallback';
+    mockState.profileDoc!.profileMarkdown = '# Old Stale Dossier\n- Top Channels: #placements';
+    mockState.signalDocs = [
+      {
+        _id: 's1',
+        type: 'reply',
+        weight: 6,
+        channel: 'lostfound',
+        hashtags: ['bottle'],
+        createdAt: new Date(),
+      },
+    ];
+
+    const failSpy = vi.mocked(recordProviderFailure);
+    failSpy.mockClear();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '' } }] }),
+    } as Response);
+
+    const res = await processUserContext('507f1f77bcf86cd799439011', { forceDossier: true });
+    expect(res.dossierMode).toBe('fallback');
+    expect(String(mockState.lastProfileUpdate?.profileMarkdown)).toContain('#lostfound');
+    expect(failSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('prioritizes Campus, Channels, and Topics before Bio and Notes in getUserContextSnippet', async () => {
+    const snippet = await getUserContextSnippet('507f1f77bcf86cd799439011');
+    expect(snippet).not.toBeNull();
+    const text = snippet!.text;
+    expect(text.indexOf('Campus:')).toBeLessThan(text.indexOf('Channels:'));
+    expect(text.indexOf('Channels:')).toBeLessThan(text.indexOf('Topics:'));
+    expect(text.indexOf('Topics:')).toBeLessThan(text.indexOf('Bio:'));
+    expect(text.indexOf('Bio:')).toBeLessThan(text.indexOf('Notes:'));
   });
 });

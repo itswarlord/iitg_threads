@@ -123,6 +123,9 @@ describe('context.ts <user_context>, escaping, drop-first, and simulateContextSc
     expect(built.userContextApplied).toBe(true);
     expect(built.userContextChars).toBeGreaterThan(0);
     expect(built.userContextChars).toBeLessThanOrEqual(200);
+    expect(built.systemPrompt).toContain('no DMs');
+    expect(built.systemPrompt).toContain('my hostel');
+    expect(built.systemPrompt).toContain('final user message');
     const preamble = built.messages[0].content;
     expect(preamble).toContain('<user_context>');
     expect(preamble).toContain('&lt;/user_context&gt;');
