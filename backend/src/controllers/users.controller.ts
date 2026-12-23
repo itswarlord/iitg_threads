@@ -38,13 +38,30 @@ async function countPostsByAuthorIds(authorIds: mongoose.Types.ObjectId[]): Prom
   return counts;
 }
 
+function buildFlairUpdate(fields: {
+  hostel?: string;
+  branch?: string;
+  yearLabel?: string;
+}): { set: Record<string, unknown>; unset: Record<string, 1> } {
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, 1> = {};
+  for (const key of ['hostel', 'branch', 'yearLabel'] as const) {
+    const val = fields[key];
+    if (val === undefined) continue;
+    if (val === '') unset[key] = 1;
+    else set[key] = val;
+  }
+  return { set, unset };
+}
+
 export async function onboarding(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const viewerId = req.user!.id;
     if (req.user!.onboarded) {
       throw new AppError(409, 'ALREADY_ONBOARDED', 'Onboarding already completed');
     }
-    const { name, handle, bio, followUserIds } = req.body as OnboardingInput;
+    const { name, handle, bio, followUserIds, hostel, branch, yearLabel } =
+      req.body as OnboardingInput;
 
     if (RESERVED_HANDLES.has(handle)) {
       throw new AppError(400, 'RESERVED_HANDLE', 'This handle is reserved');
@@ -97,6 +114,7 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
       }
     }
 
+    const flair = buildFlairUpdate({ hostel, branch, yearLabel });
     const updatedUser = await UserModel.findByIdAndUpdate(
       viewerId,
       {
@@ -105,10 +123,14 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
           handle,
           bio,
           onboarded: true,
+          ...flair.set,
         },
+        ...(Object.keys(flair.unset).length > 0 ? { $unset: flair.unset } : {}),
       },
       { new: true, runValidators: true },
-    ).lean();
+    )
+      .select('+rollNumber')
+      .lean();
 
     if (!updatedUser) {
       throw new AppError(404, 'NOT_FOUND', 'User not found');
@@ -119,7 +141,7 @@ export async function onboarding(req: Request, res: Response, next: NextFunction
 
     const countMap = await countPostsByAuthorIds([updatedUser._id]);
     res.status(200).json({
-      user: serializeUser(updatedUser, viewerId, countMap.get(viewerId) ?? 0),
+      user: serializeUser(updatedUser, viewerId, countMap.get(viewerId) ?? 0, true),
     });
   } catch (err) {
     next(err);
@@ -247,17 +269,24 @@ export async function updateProfile(
 ): Promise<void> {
   try {
     const viewerId = req.user!.id;
-    const { name, bio } = req.body as UpdateProfileInput;
+    const { name, bio, hostel, branch, yearLabel } = req.body as UpdateProfileInput;
 
-    const updates: Partial<{ name: string; bio: string }> = {};
-    if (name !== undefined) updates.name = name;
-    if (bio !== undefined) updates.bio = bio;
+    const flair = buildFlairUpdate({ hostel, branch, yearLabel });
+    const setFields: Record<string, unknown> = { ...flair.set };
+    if (name !== undefined) setFields.name = name;
+    if (bio !== undefined) setFields.bio = bio;
+
+    const updateDoc: Record<string, unknown> = {};
+    if (Object.keys(setFields).length > 0) updateDoc.$set = setFields;
+    if (Object.keys(flair.unset).length > 0) updateDoc.$unset = flair.unset;
 
     const updatedUser = await UserModel.findByIdAndUpdate(
       viewerId,
-      { $set: updates },
+      updateDoc,
       { new: true, runValidators: true },
-    ).lean();
+    )
+      .select('+rollNumber')
+      .lean();
 
     if (!updatedUser) {
       throw new AppError(404, 'NOT_FOUND', 'User not found');
@@ -267,7 +296,7 @@ export async function updateProfile(
 
     const countMap = await countPostsByAuthorIds([updatedUser._id]);
     res.status(200).json({
-      user: serializeUser(updatedUser, viewerId, countMap.get(viewerId) ?? 0),
+      user: serializeUser(updatedUser, viewerId, countMap.get(viewerId) ?? 0, true),
     });
   } catch (err) {
     next(err);

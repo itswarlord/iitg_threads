@@ -33,6 +33,31 @@ const userSchema = new Schema(
       default: '',
       maxlength: 160,
     },
+    rollNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      select: false,
+    },
+    hostel: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    branch: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    yearLabel: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    verified: {
+      type: Boolean,
+      default: false,
+    },
     followers: {
       type: [{ type: Schema.Types.ObjectId, ref: 'User' }],
       default: [],
@@ -57,6 +82,8 @@ const userSchema = new Schema(
   },
   { timestamps: true },
 );
+
+userSchema.index({ rollNumber: 1 }, { unique: true, sparse: true });
 
 export type UserSchemaType = InferSchemaType<typeof userSchema>;
 export type UserDocument = HydratedDocument<UserSchemaType>;
