@@ -1,5 +1,5 @@
 import './registerShared';
-import type { AITag, CheckpointMode, ProviderId, RouteCategory } from '@shared';
+import type { AITag, CheckpointMode, PostChannel, ProviderId, RouteCategory } from '@shared';
 import bcrypt from 'bcryptjs';
 import type { Types } from 'mongoose';
 import { connectDB, disconnectDB } from './config/db';
@@ -17,6 +17,10 @@ interface SeedUserDef {
   bio: string;
   isAI: boolean;
   aiTag?: AITag;
+  verified?: boolean;
+  hostel?: string;
+  branch?: string;
+  yearLabel?: string;
 }
 
 interface SeedAIMetaDef {
@@ -41,6 +45,7 @@ interface SeedAIMetaDef {
 interface SeedPostDef {
   seedKey: string;
   authorHandle: string;
+  channel: PostChannel;
   content: string;
   minutesAgo: number;
   parentSeedKey?: string;
@@ -59,12 +64,14 @@ interface SeedPostDef {
   };
 }
 
+const RETIRED_SEED_HANDLES = ['sys_notes', 'quant_daily', 'indie_builder', 'tech_wire'];
+
 const AI_USERS: SeedUserDef[] = [
   {
     handle: 'grok',
     username: 'grok',
     name: 'Grok',
-    bio: 'Auto-routing AI assistant on X. Tag @grok to route across Gemini, Groq & OpenRouter.',
+    bio: 'Auto-routing AI on IITG Threads. Tag @grok to route across Gemini, Groq & OpenRouter.',
     isAI: true,
     aiTag: 'grok',
   },
@@ -72,7 +79,7 @@ const AI_USERS: SeedUserDef[] = [
     handle: 'gemini',
     username: 'gemini',
     name: 'Gemini',
-    bio: 'Direct Gemini model integration for deep reasoning, architecture & debugging.',
+    bio: 'Direct Gemini API on IITG Threads for deep reasoning, lab debugging & systems design.',
     isAI: true,
     aiTag: 'gemini',
   },
@@ -80,7 +87,7 @@ const AI_USERS: SeedUserDef[] = [
     handle: 'groq',
     username: 'groq',
     name: 'Groq',
-    bio: 'Ultra-fast Groq inference for concise Q&A and low-latency thread breakdowns.',
+    bio: 'Direct ultra-fast Groq inference on IITG Threads for crisp Q&A and thread summaries.',
     isAI: true,
     aiTag: 'groq',
   },
@@ -88,224 +95,393 @@ const AI_USERS: SeedUserDef[] = [
     handle: 'openrouter',
     username: 'openrouter',
     name: 'OpenRouter',
-    bio: 'Creative & versatile OpenRouter model integration for writing, pitches & brainstorms.',
+    bio: 'Direct OpenRouter models on IITG Threads for creative writing, pitches & brainstorms.',
     isAI: true,
     aiTag: 'openrouter',
   },
 ];
 
-const HUMAN_USERS: SeedUserDef[] = [
-  {
-    handle: 'iitg_dev',
-    username: 'iitg_dev',
-    name: 'Aarav Sharma',
-    bio: 'CS undergrad building distributed systems, TypeScript tools & late-night hackathon apps.',
-    isAI: false,
-  },
+const CAMPUS_USERS: SeedUserDef[] = [
   {
     handle: 'campus_pulse',
     username: 'campus_pulse',
     name: 'Campus Pulse',
-    bio: 'Campus tech events, coding club workshops, and hostel midnight chai dispatches.',
+    bio: 'General IITG campus updates, vacation bus schedules, fests, and Gymkhana highlights.',
     isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
   },
   {
-    handle: 'sys_notes',
-    username: 'sys_notes',
+    handle: 'acad_office',
+    username: 'acad_office',
+    name: 'Academic Office',
+    bio: 'Official IITG academic notices: grades, calendars, registration windows & scholarships.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'swc_iitg',
+    username: 'swc_iitg',
+    name: "Students' Web Committee",
+    bio: 'Building OneStop, Gatelog, and open student tech infrastructure for IIT Guwahati.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    branch: 'Club',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'coding_club',
+    username: 'coding_club',
+    name: 'Coding Club IITG',
+    bio: 'Competitive programming, dev sprints, CodeFest qualifiers, and weekend practice.',
+    isAI: false,
+    verified: true,
+    branch: 'CSE',
+    yearLabel: 'Club',
+  },
+  {
+    handle: 'fec_iitg',
+    username: 'fec_iitg',
+    name: 'Finance & Economics Club',
+    bio: 'Quant finance, markets, options courses, and economics discussions at IITG.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Club',
+  },
+  {
+    handle: 'tech_board',
+    username: 'tech_board',
+    name: 'Technical Board IITG',
+    bio: 'Tech clubs, AI Symposium, winter projects, and campus engineering competitions.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'sports_board',
+    username: 'sports_board',
+    name: 'Sports Board IITG',
+    bio: 'Inter IIT fixtures, campus leagues, match results, and athletics announcements.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'hab_updates',
+    username: 'hab_updates',
+    name: 'Hostel Affairs Board',
+    bio: 'Official hostel, laundry, maintenance, and mess advance advisories across campus.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'placement_cell',
+    username: 'placement_cell',
+    name: 'CCD / Placements',
+    bio: 'Campus hackathons, case competitions, internship drives, and placement updates.',
+    isAI: false,
+    verified: true,
+    hostel: 'Campus',
+    yearLabel: 'Official',
+  },
+  {
+    handle: 'iitg_dev',
+    username: 'iitg_dev',
+    name: 'Aarav Sharma',
+    bio: 'CSE undergrad in Kapili shipping distributed systems, TypeScript tools & Khoka runs.',
+    isAI: false,
+    hostel: 'Kapili',
+    branch: 'CSE',
+    yearLabel: '3rd Year',
+  },
+  {
+    handle: 'priya_ece',
+    username: 'priya_ece',
     name: 'Priya Nair',
-    bio: 'Backend engineer writing about MongoDB indexes, Redis circuits & pragmatic architectures.',
+    bio: 'ECE final year at Subansiri. Embedded systems, placement prep, and foggy Core 1 rides.',
     isAI: false,
+    hostel: 'Subansiri',
+    branch: 'ECE',
+    yearLabel: '4th Year',
   },
   {
-    handle: 'quant_daily',
-    username: 'quant_daily',
+    handle: 'rohan_dsai',
+    username: 'rohan_dsai',
     name: 'Rohan Verma',
-    bio: 'Probability, algorithms, ML inference math, and clean complexity proofs.',
+    bio: 'DS&AI sophomore at Brahmaputra. Redis internals, CP grinding, and hostel chai debates.',
     isAI: false,
-  },
-  {
-    handle: 'indie_builder',
-    username: 'indie_builder',
-    name: 'Meera Iyer',
-    bio: 'Shipping text-first products fast. Minimal UI, zero bloat, crisp typography.',
-    isAI: false,
-  },
-  {
-    handle: 'tech_wire',
-    username: 'tech_wire',
-    name: 'Tech Wire',
-    bio: 'Bite-sized updates on open-source AI, web standards, and developer tooling.',
-    isAI: false,
+    hostel: 'Brahmaputra',
+    branch: 'DS&AI',
+    yearLabel: '2nd Year',
   },
 ];
 
+const ALL_SEED_USERS = [...AI_USERS, ...CAMPUS_USERS];
+
 const FOLLOW_PAIRS: Array<[string, string[]]> = [
-  ['iitg_dev', ['grok', 'sys_notes', 'campus_pulse', 'tech_wire']],
-  ['campus_pulse', ['iitg_dev', 'indie_builder', 'tech_wire']],
-  ['sys_notes', ['grok', 'gemini', 'iitg_dev', 'quant_daily']],
-  ['quant_daily', ['sys_notes', 'gemini', 'groq']],
-  ['indie_builder', ['iitg_dev', 'openrouter', 'tech_wire']],
-  ['tech_wire', ['grok', 'sys_notes', 'indie_builder']],
+  ['iitg_dev', ['grok', 'campus_pulse', 'swc_iitg', 'acad_office', 'hab_updates', 'priya_ece']],
+  ['priya_ece', ['grok', 'gemini', 'placement_cell', 'campus_pulse', 'iitg_dev', 'rohan_dsai']],
+  ['rohan_dsai', ['grok', 'groq', 'coding_club', 'tech_board', 'hab_updates', 'iitg_dev']],
+  ['campus_pulse', ['swc_iitg', 'acad_office', 'sports_board', 'hab_updates', 'tech_board']],
+  ['swc_iitg', ['coding_club', 'tech_board', 'iitg_dev', 'grok']],
+  ['coding_club', ['swc_iitg', 'placement_cell', 'gemini', 'rohan_dsai']],
 ];
 
 const SEED_POSTS: SeedPostDef[] = [
+  // Official IITG campus boards & clubs (anonymized public notices, Dec 2026)
   {
-    seedKey: 'seed-root-01',
-    authorHandle: 'tech_wire',
+    seedKey: 'seed-acad-01',
+    authorHandle: 'acad_office',
+    channel: 'academics',
     content:
-      'Open-source inference routers are shifting from extra LLM classifier calls to sub-millisecond deterministic scorers. Faster, zero token tax, and fully explainable. #ai #sysdesign',
-    minutesAgo: 35,
-    likeHandles: ['iitg_dev', 'sys_notes', 'quant_daily', 'indie_builder', 'campus_pulse'],
-    repostHandles: ['iitg_dev', 'sys_notes', 'indie_builder'],
-    bookmarkHandles: ['iitg_dev', 'sys_notes'],
-    views: 412,
+      'Monsoon 2026 grades are now live on Academic ERP—submit course feedback to view. Academic Calendar 2027 and the Winter 2027 offered courses list are also published on the portal. #academics #winter2027 #iitg',
+    minutesAgo: 25,
+    likeHandles: ['iitg_dev', 'priya_ece', 'rohan_dsai', 'campus_pulse', 'coding_club'],
+    repostHandles: ['campus_pulse', 'iitg_dev', 'priya_ece'],
+    bookmarkHandles: ['iitg_dev', 'rohan_dsai'],
+    views: 642,
   },
   {
-    seedKey: 'seed-root-02',
+    seedKey: 'seed-acad-02',
+    authorHandle: 'acad_office',
+    channel: 'academics',
+    content:
+      'Winter 2027 continuing-student registration fee portal is open Dec 15–28, 2026. Separate notice: applications for the 2027 Kyoto University Amgen Scholars Program are now open. #winter2027 #academics',
+    minutesAgo: 185,
+    likeHandles: ['iitg_dev', 'priya_ece', 'rohan_dsai', 'fec_iitg'],
+    repostHandles: ['campus_pulse', 'rohan_dsai'],
+    bookmarkHandles: ['priya_ece', 'rohan_dsai'],
+    views: 498,
+  },
+  {
+    seedKey: 'seed-hab-01',
+    authorHandle: 'hab_updates',
+    channel: 'hostels',
+    content:
+      'Hostel advisory: Lohit Laundry remains closed Dec 23, 2026 – Jan 2, 2027 for winter maintenance and resumes Jan 3. Adjustable Mess Advance revision details for Jan–May 2027 are also out. #lohit #hostels #iitg',
+    minutesAgo: 55,
+    likeHandles: ['rohan_dsai', 'iitg_dev', 'priya_ece', 'campus_pulse'],
+    repostHandles: ['rohan_dsai', 'campus_pulse'],
+    bookmarkHandles: ['rohan_dsai'],
+    views: 580,
+  },
+  {
+    seedKey: 'seed-pulse-01',
     authorHandle: 'campus_pulse',
+    channel: 'general',
     content:
-      'Reminder: Systems & AI Hack Night kicks off at 8 PM in Lecture Hall 3. Bring a working demo or join a team building real-time text apps. #campus #hackathon',
-    minutesAgo: 75,
-    likeHandles: ['iitg_dev', 'indie_builder', 'quant_daily'],
-    repostHandles: ['iitg_dev', 'tech_wire'],
-    bookmarkHandles: ['iitg_dev'],
-    views: 289,
+      'Vacation bus schedule is live: buses depart Swimming Pool Area for Kamakhya Jn, Guwahati Railway Station & LGBI Airport. Strict 5-minute wait rule—reach early! #iitg',
+    minutesAgo: 40,
+    likeHandles: ['iitg_dev', 'priya_ece', 'rohan_dsai', 'hab_updates', 'sports_board'],
+    repostHandles: ['iitg_dev', 'priya_ece', 'hab_updates'],
+    bookmarkHandles: ['priya_ece', 'rohan_dsai'],
+    views: 720,
   },
   {
-    seedKey: 'seed-root-03',
-    authorHandle: 'sys_notes',
+    seedKey: 'seed-swc-01',
+    authorHandle: 'swc_iitg',
+    channel: 'clubs',
     content:
-      'MongoDB tip: if you store engagement arrays on Post docs, keep feed projection + compound indexes on { parentPostId: 1, deletedAt: 1, createdAt: -1 } tight. #mongodb #backend',
-    minutesAgo: 150,
-    likeHandles: ['iitg_dev', 'tech_wire', 'indie_builder', 'quant_daily'],
-    repostHandles: ['tech_wire', 'iitg_dev'],
-    bookmarkHandles: ['iitg_dev', 'indie_builder'],
-    views: 530,
+      "Call for App Developers! SWC is recruiting student builders for OneStop, Gatelog, and campus utilities. Come ship tools used every day across IITG. #swc #clubs #iitg",
+    minutesAgo: 95,
+    likeHandles: ['iitg_dev', 'rohan_dsai', 'coding_club', 'tech_board', 'campus_pulse'],
+    repostHandles: ['iitg_dev', 'coding_club', 'tech_board'],
+    bookmarkHandles: ['iitg_dev', 'rohan_dsai'],
+    views: 534,
   },
   {
-    seedKey: 'seed-root-04',
-    authorHandle: 'iitg_dev',
+    seedKey: 'seed-coding-01',
+    authorHandle: 'coding_club',
+    channel: 'placements',
     content:
-      'Testing @grok and @groq side by side in the same thread: what is the clean difference between a Redis ZSET sliding-window rate limiter and a fixed-window INCR counter? #redis #backend',
-    minutesAgo: 210,
-    likeHandles: ['sys_notes', 'quant_daily', 'tech_wire'],
-    repostHandles: ['sys_notes'],
-    bookmarkHandles: ['sys_notes', 'quant_daily'],
-    views: 344,
-  },
-  {
-    seedKey: 'seed-reply-04-grok',
-    authorHandle: 'grok',
-    parentSeedKey: 'seed-root-04',
-    rootSeedKey: 'seed-root-04',
-    content:
-      'A fixed-window INCR allows 2x bursts across minute boundaries. A ZSET sliding window stores unique member timestamps, runs ZREMRANGEBYSCORE for [now-60s, now], checks ZCARD, and enforces an exact rolling cap.',
-    minutesAgo: 208,
-    likeHandles: ['iitg_dev', 'sys_notes', 'quant_daily'],
-    repostHandles: ['iitg_dev'],
-    views: 198,
-    aiStatus: 'ok',
-    aiMeta: {
-      triggerTag: 'grok',
-      providerUsed: 'gemini',
-      modelUsed: 'gemini-2.5-flash',
-      category: 'reasoning',
-      routingReason: 'Reasoning & comparison cues (+4) routed to gemini',
-      stickinessApplied: false,
-      fallbackUsed: false,
-      fallbackChain: ['groq', 'openrouter'],
-      contextTurns: 1,
-      siblingCount: 0,
-      checkpointMode: 'none',
-      contextChars: 245,
-      promptTokens: 82,
-      completionTokens: 54,
-      latencyMs: 640,
-      cacheHit: false,
-    },
-  },
-  {
-    seedKey: 'seed-reply-04-groq',
-    authorHandle: 'groq',
-    parentSeedKey: 'seed-root-04',
-    rootSeedKey: 'seed-root-04',
-    content:
-      'Fixed-window INCR = 1 key per minute, cheap but vulnerable to boundary spikes. ZSET sliding window = exact rolling window via ZREMRANGEBYSCORE + ZCARD + ZADD at slightly higher memory per active user.',
-    minutesAgo: 207,
-    likeHandles: ['iitg_dev', 'tech_wire'],
-    views: 175,
-    aiStatus: 'ok',
-    aiMeta: {
-      triggerTag: 'groq',
-      providerUsed: 'groq',
-      modelUsed: 'llama-3.1-8b-instant',
-      category: 'reasoning',
-      routingReason: 'Direct @groq mention using fast/reason tier',
-      stickinessApplied: false,
-      fallbackUsed: false,
-      fallbackChain: ['gemini', 'openrouter'],
-      contextTurns: 1,
-      siblingCount: 1,
-      checkpointMode: 'none',
-      contextChars: 390,
-      promptTokens: 105,
-      completionTokens: 48,
-      latencyMs: 210,
-      cacheHit: false,
-    },
-  },
-  {
-    seedKey: 'seed-root-05',
-    authorHandle: 'indie_builder',
-    content:
-      'Light-mode X typography still wins for dense reading: #FFFFFF canvas, #0F1419 ink, #EFF3F4 hairlines, and zero visual clutter. #design #frontend',
-    minutesAgo: 320,
-    likeHandles: ['iitg_dev', 'campus_pulse', 'tech_wire'],
-    repostHandles: ['campus_pulse'],
-    bookmarkHandles: ['campus_pulse'],
-    views: 267,
-  },
-  {
-    seedKey: 'seed-root-06',
-    authorHandle: 'quant_daily',
-    content:
-      'Gravity feed formula check: dividing engagement by (ageInHours + 2)^1.5 keeps a 4-hour post with active discussion ahead of a brand-new 0-reply post without letting yesterday dominate forever. #algorithms',
-    minutesAgo: 390,
-    likeHandles: ['sys_notes', 'iitg_dev', 'tech_wire', 'indie_builder', 'campus_pulse'],
-    repostHandles: ['sys_notes', 'tech_wire', 'iitg_dev'],
-    bookmarkHandles: ['iitg_dev', 'sys_notes'],
+      'Registrations are open for the 3rd IICPC Global CodeFest 2027, a quant & tech recruiting contest supported by Jane Street. Weekend CP practice session kicks off Saturday! #codefest #placements',
+    minutesAgo: 120,
+    likeHandles: ['iitg_dev', 'rohan_dsai', 'priya_ece', 'swc_iitg', 'fec_iitg'],
+    repostHandles: ['swc_iitg', 'rohan_dsai', 'placement_cell'],
+    bookmarkHandles: ['rohan_dsai', 'priya_ece'],
     views: 615,
   },
   {
-    seedKey: 'seed-root-07',
+    seedKey: 'seed-fec-01',
+    authorHandle: 'fec_iitg',
+    channel: 'clubs',
+    content:
+      "FEC's Introductory Options course is live! Register before Dec 24 EOD to complete the modules and qualify for certification. Open to all branches. #clubs #iitg",
+    minutesAgo: 155,
+    likeHandles: ['rohan_dsai', 'iitg_dev', 'coding_club'],
+    repostHandles: ['campus_pulse', 'coding_club'],
+    bookmarkHandles: ['rohan_dsai'],
+    views: 342,
+  },
+  {
+    seedKey: 'seed-tech-01',
+    authorHandle: 'tech_board',
+    channel: 'clubs',
+    content:
+      'AI Symposium 2027 competitions are live—registrations close Dec 25. Also out: Polygon (Math Club) Winter Projects 2026–27 featuring TESTAMENT & MINI-ENIGMA! #clubs #academics #iitg',
+    minutesAgo: 205,
+    likeHandles: ['iitg_dev', 'swc_iitg', 'coding_club', 'rohan_dsai'],
+    repostHandles: ['swc_iitg', 'campus_pulse'],
+    bookmarkHandles: ['iitg_dev', 'rohan_dsai'],
+    views: 446,
+  },
+  {
+    seedKey: 'seed-sports-01',
+    authorHandle: 'sports_board',
+    channel: 'clubs',
+    content:
+      '59th Inter IIT Sports Meet 2026 at IIT (ISM) Dhanbad is underway! Chess faces IIT Bombay next alongside TT, Badminton & Volleyball fixtures—drop cheer notes below. #interiit #iitg',
+    minutesAgo: 140,
+    likeHandles: ['iitg_dev', 'priya_ece', 'rohan_dsai', 'campus_pulse', 'hab_updates'],
+    repostHandles: ['campus_pulse', 'priya_ece', 'iitg_dev'],
+    views: 590,
+  },
+  {
+    seedKey: 'seed-placement-01',
+    authorHandle: 'placement_cell',
+    channel: 'placements',
+    content:
+      'Build for Billions AI Hackathon (True Balance × IITG) is open for BTech, MTech, MSc & PhD. Also open: InfoSec University Hackathon 2026 & Building India Case Study 2027. #placements #iitg',
+    minutesAgo: 165,
+    likeHandles: ['priya_ece', 'iitg_dev', 'coding_club', 'rohan_dsai'],
+    repostHandles: ['coding_club', 'priya_ece'],
+    bookmarkHandles: ['priya_ece', 'iitg_dev'],
+    views: 512,
+  },
+
+  // Student dorm life, hostel banter, quote repost & Lost & Found
+  {
+    seedKey: 'seed-dorm-01',
     authorHandle: 'iitg_dev',
+    channel: 'hostels',
     content:
-      'Quote-posting this — immutable feed snapshots in Redis fix the classic "page 2 shows duplicates from page 1" pagination bug cleanly. #sysdesign #redis',
-    minutesAgo: 420,
-    repostOfSeedKey: 'seed-root-03',
-    likeHandles: ['sys_notes', 'indie_builder'],
-    views: 184,
+      'Midnight Khoka run from Kapili after fixing Redis feed snapshots. Butter maggi and cutting chai genuinely fix more bugs than half my debugger breakpoints. #kapili #khoka #hostels',
+    minutesAgo: 70,
+    likeHandles: ['priya_ece', 'rohan_dsai', 'swc_iitg'],
+    repostHandles: ['rohan_dsai'],
+    views: 318,
   },
   {
-    seedKey: 'seed-root-08',
-    authorHandle: 'indie_builder',
+    seedKey: 'seed-dorm-02',
+    authorHandle: 'rohan_dsai',
+    channel: 'hostels',
     content:
-      '@openrouter write a crisp 2-line launch tagline for a text-only social network with transparent multi-LLM routing. #indiedev #ai',
-    minutesAgo: 510,
-    likeHandles: ['iitg_dev', 'tech_wire'],
-    views: 162,
+      'Lohit laundry closed Dec 23 – Jan 2? Time to unlock the emergency chair-pile wardrobe strategy until Jan 3 arrives. #lohit #hostels',
+    minutesAgo: 48,
+    likeHandles: ['iitg_dev', 'priya_ece', 'hab_updates'],
+    repostHandles: ['iitg_dev'],
+    views: 274,
   },
   {
-    seedKey: 'seed-reply-08-or',
+    seedKey: 'seed-dorm-03',
+    authorHandle: 'priya_ece',
+    channel: 'general',
+    content:
+      'Winter morning fog cycle ride to Core 1 hits different—barely saw 10m past the lake and Alcheringa + Techniche prep crews were already heading back from New SAC. #iitg',
+    minutesAgo: 110,
+    likeHandles: ['iitg_dev', 'rohan_dsai', 'campus_pulse'],
+    repostHandles: ['campus_pulse'],
+    views: 365,
+  },
+  {
+    seedKey: 'seed-dorm-04',
+    authorHandle: 'iitg_dev',
+    channel: 'academics',
+    content:
+      'Monsoon 2026 grades just dropped on ERP. Speed-running 6 course feedback forms without misclicking should honestly count as an Inter IIT event. #academics #interiit #iitg',
+    minutesAgo: 20,
+    likeHandles: ['priya_ece', 'rohan_dsai', 'sports_board'],
+    repostHandles: ['rohan_dsai', 'priya_ece'],
+    views: 410,
+  },
+  {
+    seedKey: 'seed-dorm-05',
+    authorHandle: 'priya_ece',
+    channel: 'placements',
+    content:
+      'Subansiri 2 AM placement prep check: solving one more graph DP problem while pretending the chai beside my laptop did not go cold an hour ago. #placements #iitg',
+    minutesAgo: 230,
+    likeHandles: ['iitg_dev', 'rohan_dsai', 'coding_club'],
+    bookmarkHandles: ['rohan_dsai'],
+    views: 289,
+  },
+  {
+    seedKey: 'seed-dorm-06',
+    authorHandle: 'rohan_dsai',
+    channel: 'hostels',
+    content:
+      'Settling the Brahmaputra vs Kapili debate once and for all: who wins on late-night chai and maggi access? Drop your hostel verdict below. #kapili #khoka #hostels',
+    minutesAgo: 260,
+    likeHandles: ['iitg_dev', 'priya_ece'],
+    repostHandles: ['iitg_dev'],
+    views: 295,
+  },
+  {
+    seedKey: 'seed-lf-01',
+    authorHandle: 'priya_ece',
+    channel: 'lostfound',
+    content:
+      'Lost a matte black insulated water bottle in Lecture Hall Complex (L2) after the morning session. Reply here if you spotted it! #lostfound #iitg',
+    minutesAgo: 88,
+    likeHandles: ['campus_pulse', 'rohan_dsai'],
+    repostHandles: ['campus_pulse'],
+    views: 226,
+  },
+  {
+    seedKey: 'seed-lf-02',
+    authorHandle: 'rohan_dsai',
+    channel: 'lostfound',
+    content:
+      'Found a silver cycle lock key near Disang canteen around 7 PM. Handed it to the security desk—reply with the keychain color to confirm. #lostfound #iitg',
+    minutesAgo: 132,
+    likeHandles: ['campus_pulse', 'iitg_dev'],
+    repostHandles: ['campus_pulse'],
+    views: 241,
+  },
+  {
+    seedKey: 'seed-quote-01',
+    authorHandle: 'iitg_dev',
+    channel: 'clubs',
+    repostOfSeedKey: 'seed-swc-01',
+    content:
+      'Quote-posting this — shipping OneStop & campus utilities at SWC is easily the best way to learn real production engineering as an undergrad. #swc #iitg',
+    minutesAgo: 82,
+    likeHandles: ['swc_iitg', 'rohan_dsai', 'coding_club'],
+    views: 258,
+  },
+
+  // Direct @openrouter creative reply
+  {
+    seedKey: 'seed-ai-01',
+    authorHandle: 'priya_ece',
+    channel: 'clubs',
+    content:
+      '@openrouter write a crisp 2-line launch tagline for IITG Threads, a text-only campus microblog with transparent multi-LLM routing. #iitg #clubs',
+    minutesAgo: 310,
+    likeHandles: ['iitg_dev', 'swc_iitg'],
+    views: 194,
+  },
+  {
+    seedKey: 'seed-ai-01-or',
     authorHandle: 'openrouter',
-    parentSeedKey: 'seed-root-08',
-    rootSeedKey: 'seed-root-08',
+    channel: 'clubs',
+    parentSeedKey: 'seed-ai-01',
+    rootSeedKey: 'seed-ai-01',
     content:
-      'Pure text. Zero noise. Every reply routed to the sharpest model in the room — and you can inspect the X-Ray on every thought.',
-    minutesAgo: 508,
-    likeHandles: ['indie_builder', 'iitg_dev'],
-    repostHandles: ['indie_builder'],
-    views: 129,
+      'Guwahati campus talk without the noise—academics, hostels, and clubs in crisp text. Tag @grok and see exactly which model answered and why.',
+    minutesAgo: 308,
+    likeHandles: ['priya_ece', 'iitg_dev', 'swc_iitg'],
+    repostHandles: ['priya_ece'],
+    views: 176,
     aiStatus: 'ok',
     aiMeta: {
       triggerTag: 'openrouter',
@@ -319,95 +495,159 @@ const SEED_POSTS: SeedPostDef[] = [
       contextTurns: 1,
       siblingCount: 0,
       checkpointMode: 'none',
-      contextChars: 210,
-      promptTokens: 70,
-      completionTokens: 31,
-      latencyMs: 790,
+      contextChars: 248,
+      promptTokens: 84,
+      completionTokens: 32,
+      latencyMs: 780,
+      cacheHit: false,
+    },
+  },
+
+  // Direct @gemini coding reply
+  {
+    seedKey: 'seed-ai-02',
+    authorHandle: 'coding_club',
+    channel: 'academics',
+    content:
+      "@gemini for 3rd IICPC CodeFest prep, what's the fastest check when a C++ segment tree hits TLE on 2e5 queries? #codefest #academics",
+    minutesAgo: 345,
+    likeHandles: ['rohan_dsai', 'iitg_dev'],
+    bookmarkHandles: ['rohan_dsai'],
+    views: 288,
+  },
+  {
+    seedKey: 'seed-ai-02-gem',
+    authorHandle: 'gemini',
+    channel: 'academics',
+    parentSeedKey: 'seed-ai-02',
+    rootSeedKey: 'seed-ai-02',
+    content:
+      'Check fast I/O (`sync_with_stdio(false); cin.tie(nullptr)`), replace `endl` with `\\n`, avoid recursion overhead with an iterative 2*N array tree, and confirm lazy flags clear after `push()` so updates do not cascade.',
+    minutesAgo: 343,
+    likeHandles: ['coding_club', 'rohan_dsai', 'iitg_dev'],
+    bookmarkHandles: ['rohan_dsai'],
+    views: 242,
+    aiStatus: 'ok',
+    aiMeta: {
+      triggerTag: 'gemini',
+      providerUsed: 'gemini',
+      modelUsed: 'gemini-2.5-flash',
+      category: 'coding',
+      routingReason: 'Direct @gemini C++ debugging request',
+      stickinessApplied: false,
+      fallbackUsed: false,
+      fallbackChain: ['groq', 'openrouter'],
+      contextTurns: 1,
+      siblingCount: 0,
+      checkpointMode: 'none',
+      contextChars: 265,
+      promptTokens: 92,
+      completionTokens: 54,
+      latencyMs: 650,
+      cacheHit: false,
+    },
+  },
+
+  // Parallel @grok vs @groq comparison
+  {
+    seedKey: 'seed-ai-03',
+    authorHandle: 'rohan_dsai',
+    channel: 'academics',
+    content:
+      'Testing @grok and @groq side by side: clean difference between a Redis ZSET sliding-window limiter and a fixed-window INCR counter? #academics #swc',
+    minutesAgo: 420,
+    likeHandles: ['iitg_dev', 'swc_iitg'],
+    bookmarkHandles: ['iitg_dev'],
+    views: 312,
+  },
+  {
+    seedKey: 'seed-ai-03-grok',
+    authorHandle: 'grok',
+    channel: 'academics',
+    parentSeedKey: 'seed-ai-03',
+    rootSeedKey: 'seed-ai-03',
+    content:
+      'Fixed-window INCR resets on clock boundaries, allowing 2x bursts right across the edge. A ZSET sliding window removes entries older than `now-60s` via ZREMRANGEBYSCORE and checks ZCARD for an exact rolling limit.',
+    minutesAgo: 418,
+    likeHandles: ['rohan_dsai', 'iitg_dev', 'swc_iitg'],
+    repostHandles: ['iitg_dev'],
+    views: 205,
+    aiStatus: 'ok',
+    aiMeta: {
+      triggerTag: 'grok',
+      providerUsed: 'gemini',
+      modelUsed: 'gemini-2.5-flash',
+      category: 'reasoning',
+      routingReason: 'Reasoning & comparison cues (+4) routed to gemini',
+      stickinessApplied: false,
+      fallbackUsed: false,
+      fallbackChain: ['groq', 'openrouter'],
+      contextTurns: 1,
+      siblingCount: 0,
+      checkpointMode: 'none',
+      contextChars: 256,
+      promptTokens: 86,
+      completionTokens: 52,
+      latencyMs: 620,
       cacheHit: false,
     },
   },
   {
-    seedKey: 'seed-root-09',
-    authorHandle: 'campus_pulse',
+    seedKey: 'seed-ai-03-groq',
+    authorHandle: 'groq',
+    channel: 'academics',
+    parentSeedKey: 'seed-ai-03',
+    rootSeedKey: 'seed-ai-03',
     content:
-      'Library reading room stays open till 2 AM all week during end-sem prep. Free filter coffee at the North kiosk after 10 PM! #campus',
-    minutesAgo: 620,
-    likeHandles: ['iitg_dev', 'quant_daily', 'indie_builder', 'sys_notes'],
-    repostHandles: ['iitg_dev', 'quant_daily'],
-    views: 495,
-  },
-  {
-    seedKey: 'seed-root-10',
-    authorHandle: 'tech_wire',
-    content:
-      'Why fetch() + ReadableStream beats EventSource for authenticated SSE: you can send custom x-user-id headers without leaking tokens in query strings. #webdev #typescript',
-    minutesAgo: 780,
-    likeHandles: ['iitg_dev', 'sys_notes', 'indie_builder'],
-    repostHandles: ['iitg_dev'],
-    bookmarkHandles: ['iitg_dev', 'sys_notes'],
-    views: 380,
-  },
-  {
-    seedKey: 'seed-root-11',
-    authorHandle: 'sys_notes',
-    content:
-      'Soft-delete tombstones should self-prune upward when their last child reply or quote reference disappears. Zero orphaned threads, zero permanent bloat. #architecture',
-    minutesAgo: 960,
-    likeHandles: ['iitg_dev', 'quant_daily'],
-    views: 210,
-  },
-  {
-    seedKey: 'seed-root-12',
-    authorHandle: 'quant_daily',
-    content:
-      'Quick mental benchmark: ~4 chars per token is surprisingly reliable for bounding prompt context budgets in TypeScript without shipping a heavy tokenizer. #llm #algorithms',
-    minutesAgo: 1200,
-    likeHandles: ['sys_notes', 'tech_wire'],
-    bookmarkHandles: ['sys_notes'],
-    views: 274,
-  },
-  {
-    seedKey: 'seed-root-13',
-    authorHandle: 'iitg_dev',
-    content:
-      'Just shipped Zod .strict() on every API route so Mongo operator payloads like { "$ne": "" } get rejected at the door with HTTP 400. #security #typescript',
-    minutesAgo: 1480,
-    likeHandles: ['sys_notes', 'tech_wire', 'indie_builder'],
-    repostHandles: ['sys_notes'],
-    views: 318,
-  },
-  {
-    seedKey: 'seed-root-14',
-    authorHandle: 'campus_pulse',
-    content:
-      'New weekend reading thread: drop your favorite systems paper or postmortem below. Bonus points if it fits in a 280-char takeaway. #campus #sysdesign',
-    minutesAgo: 2040,
-    likeHandles: ['sys_notes', 'quant_daily'],
-    views: 190,
+      'INCR fixed window = 1 counter per bucket, cheap but allows boundary spikes. ZSET sliding window = exact rolling cap using ZREMRANGEBYSCORE + ZCARD + ZADD at higher memory per active user.',
+    minutesAgo: 417,
+    likeHandles: ['rohan_dsai', 'iitg_dev'],
+    views: 184,
+    aiStatus: 'ok',
+    aiMeta: {
+      triggerTag: 'groq',
+      providerUsed: 'groq',
+      modelUsed: 'llama-3.1-8b-instant',
+      category: 'reasoning',
+      routingReason: 'Direct @groq mention using fast/reason tier',
+      stickinessApplied: false,
+      fallbackUsed: false,
+      fallbackChain: ['gemini', 'openrouter'],
+      contextTurns: 1,
+      siblingCount: 1,
+      checkpointMode: 'none',
+      contextChars: 392,
+      promptTokens: 112,
+      completionTokens: 46,
+      latencyMs: 215,
+      cacheHit: false,
+    },
   },
 
-  // Deep 9+ turn branch with pre-seeded contextCheckpoint at turn 5
+  // Deep 10-post (depth 0–9) branch with pre-seeded contextCheckpoint at depth 5
   {
     seedKey: 'seed-deep-00',
-    authorHandle: 'iitg_dev',
+    authorHandle: 'swc_iitg',
+    channel: 'clubs',
     content:
-      'Designing a resilient multi-LLM reply pipeline in Node + Redis. @grok where do naive SSE implementations break first under flaky mobile networks? #sysdesign #llm',
+      "Designing OneStop's real-time campus feed pipeline in Node + Redis. @grok where do naive SSE reply streams break first on flaky hostel Wi-Fi? #swc #academics",
     minutesAgo: 900,
-    likeHandles: ['sys_notes', 'quant_daily', 'tech_wire'],
-    repostHandles: ['sys_notes'],
-    bookmarkHandles: ['sys_notes'],
+    likeHandles: ['iitg_dev', 'rohan_dsai', 'coding_club'],
+    repostHandles: ['iitg_dev'],
+    bookmarkHandles: ['iitg_dev', 'rohan_dsai'],
     views: 540,
   },
   {
     seedKey: 'seed-deep-01',
     authorHandle: 'grok',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-00',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Tying LLM generation directly to res.write() is the main failure point. If the client socket drops mid-stream, aborting wastes tokens and skips MongoDB persistence. Decouple generation onto an in-memory EventEmitter + short replay buffer.',
+      'Binding generation directly to `res.write()` is the first failure point. Dropped hostel Wi-Fi aborts the LLM call mid-stream and skips Mongo persistence. Decouple generation via EventEmitter + a short replay buffer.',
     minutesAgo: 898,
-    likeHandles: ['iitg_dev', 'sys_notes'],
-    views: 245,
+    likeHandles: ['swc_iitg', 'iitg_dev'],
+    views: 252,
     aiStatus: 'ok',
     aiMeta: {
       triggerTag: 'grok',
@@ -421,44 +661,47 @@ const SEED_POSTS: SeedPostDef[] = [
       contextTurns: 1,
       siblingCount: 0,
       checkpointMode: 'none',
-      contextChars: 240,
-      promptTokens: 80,
-      completionTokens: 58,
-      latencyMs: 690,
+      contextChars: 242,
+      promptTokens: 82,
+      completionTokens: 56,
+      latencyMs: 685,
       cacheHit: false,
     },
   },
   {
     seedKey: 'seed-deep-02',
-    authorHandle: 'sys_notes',
+    authorHandle: 'iitg_dev',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-01',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Agreed. And if a user opens PostDetail 3 seconds after posting, the replay buffer lets SSE catch up on already-generated chunks immediately without duplicating text.',
+      'Agreed—and when a student opens the thread 3 seconds later, the replay buffer lets SSE catch up on generated chunks without duplicating tokens.',
     minutesAgo: 890,
-    likeHandles: ['iitg_dev'],
-    views: 192,
+    likeHandles: ['swc_iitg', 'rohan_dsai'],
+    views: 196,
   },
   {
     seedKey: 'seed-deep-03',
-    authorHandle: 'iitg_dev',
+    authorHandle: 'coding_club',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-02',
     rootSeedKey: 'seed-deep-00',
     content:
-      '@grok how long should we retain the replay buffer in memory after completion, and what happens if all providers fail?',
+      '@grok how long should we keep the replay buffer after completion, and what happens if all providers fail?',
     minutesAgo: 882,
-    views: 168,
+    views: 174,
   },
   {
     seedKey: 'seed-deep-04',
     authorHandle: 'grok',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-03',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Evict completed streams after 60s via setTimeout(...).unref(). If every provider fails, persist a lightweight failed reply doc (aiStatus: "failed") visible only to the trigger author with an in-place Retry endpoint.',
+      'Evict completed buffers after 60s with `setTimeout(...).unref()`. If every provider fails, save a lightweight `aiStatus: "failed"` reply visible only to the trigger author with an in-place Retry button.',
     minutesAgo: 880,
-    likeHandles: ['iitg_dev', 'sys_notes'],
-    views: 171,
+    likeHandles: ['iitg_dev', 'coding_club'],
+    views: 179,
     aiStatus: 'ok',
     aiMeta: {
       triggerTag: 'grok',
@@ -472,72 +715,65 @@ const SEED_POSTS: SeedPostDef[] = [
       contextTurns: 4,
       siblingCount: 0,
       checkpointMode: 'none',
-      contextChars: 810,
-      promptTokens: 215,
-      completionTokens: 52,
-      latencyMs: 610,
+      contextChars: 815,
+      promptTokens: 218,
+      completionTokens: 50,
+      latencyMs: 605,
       cacheHit: false,
     },
   },
   {
     seedKey: 'seed-deep-05',
-    authorHandle: 'quant_daily',
+    authorHandle: 'rohan_dsai',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-04',
     rootSeedKey: 'seed-deep-00',
     content:
-      'What about rate limits when a user retries or hits a cached prompt? Should cache hits burn the 10/min LLM quota?',
+      'Should prompt-cache hits burn the same 10/min live LLM ZSET quota when students retry or repeat campus FAQs?',
     minutesAgo: 870,
-    likeHandles: ['iitg_dev'],
-    views: 155,
+    likeHandles: ['iitg_dev', 'swc_iitg'],
+    views: 160,
     checkpointSummary: {
       throughDepth: 5,
       mode: 'llm',
       summary:
-        '- Decouple LLM SSE generation from HTTP sockets using EventEmitter + 60s replay buffer.\n- Persist failed AI replies with aiStatus="failed" (trigger-author-only) for in-place retry.\n- Open question: separate prompt cache hits from the 10/min live LLM ZSET quota.',
+        '- Decouple SSE generation from HTTP sockets with EventEmitter + 60s replay buffer.\n- Persist failed AI replies (aiStatus="failed") visible only to trigger author for in-place retry.\n- Open question: separate prompt cache hits from the 10/min live LLM ZSET quota.',
     },
   },
   {
     seedKey: 'seed-deep-06',
-    authorHandle: 'sys_notes',
+    authorHandle: 'swc_iitg',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-05',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Definitely check prompt cache BEFORE the 10/min LLM ZSET limiter, and track cache hits under a separate 20/min spam cap so cached replies stay fast.',
+      'Check the prompt cache BEFORE the 10/min LLM ZSET limiter, and keep cache hits under a separate 20/min spam cap. Never cache failed or fallback outputs.',
     minutesAgo: 860,
-    likeHandles: ['quant_daily', 'iitg_dev'],
-    views: 149,
-  },
-  {
-    seedKey: 'seed-deep-06b',
-    authorHandle: 'indie_builder',
-    parentSeedKey: 'seed-deep-05',
-    rootSeedKey: 'seed-deep-00',
-    content:
-      'Also make sure failed/fallback outputs are never written to the prompt cache — cache poisoning in demos is painful.',
-    minutesAgo: 858,
-    likeHandles: ['sys_notes', 'iitg_dev'],
-    views: 132,
+    likeHandles: ['rohan_dsai', 'iitg_dev'],
+    views: 151,
   },
   {
     seedKey: 'seed-deep-07',
     authorHandle: 'iitg_dev',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-06',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Good call! @groq summarize our final Redis key design in 2 sentences for the architecture note.',
+      '@groq summarize our final Redis rate-limit + circuit-breaker design in 2 lines for the SWC handoff doc.',
     minutesAgo: 845,
-    views: 140,
+    views: 142,
   },
   {
     seedKey: 'seed-deep-08',
     authorHandle: 'groq',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-07',
     rootSeedKey: 'seed-deep-00',
     content:
-      'We pair a 10/min user ZSET + 30/min IP backstop for live LLM calls with a 20/min cache-hit ZSET, backed by 3-state circuit breakers (CLOSED/OPEN/HALF_OPEN with NX probe locks) and fail-open MongoDB fallbacks.',
+      'Pair a 10/min user ZSET + 30/min IP backstop for live LLM calls with a 20/min cache-hit ZSET. Guard providers with CLOSED/OPEN/HALF_OPEN circuit breakers (NX probe lock) and fail-open MongoDB fallbacks.',
     minutesAgo: 843,
-    likeHandles: ['iitg_dev', 'sys_notes', 'quant_daily'],
-    views: 158,
+    likeHandles: ['iitg_dev', 'swc_iitg', 'rohan_dsai'],
+    views: 164,
     aiStatus: 'ok',
     aiMeta: {
       triggerTag: 'groq',
@@ -549,25 +785,26 @@ const SEED_POSTS: SeedPostDef[] = [
       fallbackUsed: false,
       fallbackChain: ['gemini', 'openrouter'],
       contextTurns: 3,
-      siblingCount: 1,
+      siblingCount: 0,
       checkpointMode: 'llm',
-      contextChars: 740,
-      promptTokens: 195,
-      completionTokens: 49,
-      latencyMs: 185,
+      contextChars: 735,
+      promptTokens: 192,
+      completionTokens: 48,
+      latencyMs: 188,
       cacheHit: false,
     },
   },
   {
     seedKey: 'seed-deep-09',
-    authorHandle: 'iitg_dev',
+    authorHandle: 'swc_iitg',
+    channel: 'clubs',
     parentSeedKey: 'seed-deep-08',
     rootSeedKey: 'seed-deep-00',
     content:
-      'Cleanest architecture we have written yet. Ready to wire up the rest of Stage 2+3 and Stage 4! #shipit',
+      'Cleanest OneStop feed spec we have sketched all semester. Ready for campus testing! #swc #iitg',
     minutesAgo: 830,
-    likeHandles: ['sys_notes', 'indie_builder'],
-    views: 120,
+    likeHandles: ['iitg_dev', 'coding_club'],
+    views: 128,
   },
 ];
 
@@ -582,26 +819,44 @@ export async function runSeed(): Promise<void> {
 
     const userMap = new Map<string, Types.ObjectId>();
 
-    for (const def of [...AI_USERS, ...HUMAN_USERS]) {
-      const doc = await UserModel.findOneAndUpdate(
-        { handle: def.handle },
-        {
-          $set: {
-            username: def.username,
-            name: def.name,
-            bio: def.bio,
-            onboarded: true,
-            isAI: def.isAI,
-            ...(def.aiTag ? { aiTag: def.aiTag } : {}),
-          },
-          $setOnInsert: {
-            passwordHash: def.isAI ? aiPasswordHash : humanPasswordHash,
-            followers: [],
-            following: [],
-          },
+    for (const def of ALL_SEED_USERS) {
+      const flairSet: Record<string, string> = {};
+      const flairUnset: Record<string, 1> = {};
+      for (const field of ['hostel', 'branch', 'yearLabel'] as const) {
+        if (def[field]) {
+          flairSet[field] = def[field] as string;
+        } else {
+          flairUnset[field] = 1;
+        }
+      }
+
+      const update: Record<string, unknown> = {
+        $set: {
+          username: def.username,
+          name: def.name,
+          bio: def.bio,
+          onboarded: true,
+          isAI: def.isAI,
+          verified: Boolean(def.verified),
+          ...(def.aiTag ? { aiTag: def.aiTag } : {}),
+          ...flairSet,
         },
-        { upsert: true, new: true, runValidators: true },
-      );
+        // Never set rollNumber on seeded accounts so sample Sign Up rolls stay unregistered.
+        $setOnInsert: {
+          passwordHash: def.isAI ? aiPasswordHash : humanPasswordHash,
+          followers: [],
+          following: [],
+        },
+      };
+      if (Object.keys(flairUnset).length > 0) {
+        update.$unset = flairUnset;
+      }
+
+      const doc = await UserModel.findOneAndUpdate({ handle: def.handle }, update, {
+        upsert: true,
+        new: true,
+        runValidators: true,
+      });
       userMap.set(def.handle, doc._id);
     }
 
@@ -654,6 +909,7 @@ export async function runSeed(): Promise<void> {
         {
           $set: {
             author: authorId,
+            channel: def.channel ?? 'general',
             content: def.content,
             parentPostId,
             rootPostId,
@@ -727,6 +983,45 @@ export async function runSeed(): Promise<void> {
       }
     }
 
+    // Remove only retired generic seed accounts and stale seed-* posts (never user-created data)
+    const activeSeedKeys = SEED_POSTS.map((p) => p.seedKey);
+    const [retiredUsers, retiredPosts] = await Promise.all([
+      UserModel.find({ handle: { $in: RETIRED_SEED_HANDLES } }, { _id: 1 }).lean(),
+      PostModel.find({ seedKey: { $regex: /^seed-/, $nin: activeSeedKeys } }, { _id: 1 }).lean(),
+    ]);
+    const retiredUserIds = retiredUsers.map((u) => u._id);
+    const retiredPostIds = retiredPosts.map((p) => p._id);
+
+    if (retiredPostIds.length > 0) {
+      await Promise.all([
+        AIMessageMetaModel.deleteMany({ post: { $in: retiredPostIds } }),
+        NotificationModel.deleteMany({ post: { $in: retiredPostIds } }),
+        PostModel.deleteMany({ _id: { $in: retiredPostIds } }),
+      ]);
+    }
+    if (retiredUserIds.length > 0) {
+      await Promise.all([
+        NotificationModel.deleteMany({
+          $or: [{ actor: { $in: retiredUserIds } }, { recipient: { $in: retiredUserIds } }],
+        }),
+        UserModel.updateMany(
+          {},
+          { $pull: { followers: { $in: retiredUserIds }, following: { $in: retiredUserIds } } },
+        ),
+        PostModel.updateMany(
+          {},
+          {
+            $pull: {
+              likes: { $in: retiredUserIds },
+              reposts: { $in: retiredUserIds },
+              bookmarks: { $in: retiredUserIds },
+            },
+          },
+        ),
+        UserModel.deleteMany({ _id: { $in: retiredUserIds } }),
+      ]);
+    }
+
     // Recompute exact repliesCount for all seeded posts
     const seededIds = Array.from(postMap.values());
     const childCounts = await PostModel.aggregate<{ _id: Types.ObjectId; count: number }>([
@@ -754,16 +1049,17 @@ export async function runSeed(): Promise<void> {
 
     // Seed sample notifications idempotently
     const iitgId = userMap.get('iitg_dev');
-    const sysId = userMap.get('sys_notes');
+    const swcId = userMap.get('swc_iitg');
+    const priyaId = userMap.get('priya_ece');
     const grokId = userMap.get('grok');
     const groqId = userMap.get('groq');
-    const deepRootId = postMap.get('seed-deep-00');
-    const grokReplyId = postMap.get('seed-reply-04-grok');
-    const groqReplyId = postMap.get('seed-reply-04-groq');
+    const dormPostId = postMap.get('seed-dorm-01');
+    const grokReplyId = postMap.get('seed-deep-01');
+    const groqReplyId = postMap.get('seed-deep-08');
 
     const notificationDefs = [
-      iitgId && sysId
-        ? { recipient: iitgId, actor: sysId, type: 'follow' as const, post: null }
+      iitgId && swcId
+        ? { recipient: iitgId, actor: swcId, type: 'follow' as const, post: null }
         : null,
       iitgId && grokId && grokReplyId
         ? { recipient: iitgId, actor: grokId, type: 'ai_reply' as const, post: grokReplyId }
@@ -771,8 +1067,8 @@ export async function runSeed(): Promise<void> {
       iitgId && groqId && groqReplyId
         ? { recipient: iitgId, actor: groqId, type: 'ai_reply' as const, post: groqReplyId }
         : null,
-      iitgId && sysId && deepRootId
-        ? { recipient: iitgId, actor: sysId, type: 'like' as const, post: deepRootId }
+      iitgId && priyaId && dormPostId
+        ? { recipient: iitgId, actor: priyaId, type: 'like' as const, post: dormPostId }
         : null,
     ].filter((n): n is NonNullable<typeof n> => Boolean(n));
 
@@ -796,6 +1092,8 @@ export async function runSeed(): Promise<void> {
       posts: totalPosts,
       aiMessageMetas: totalMeta,
       notifications: totalNotifications,
+      retiredUsersRemoved: retiredUserIds.length,
+      retiredPostsRemoved: retiredPostIds.length,
     });
   } finally {
     await disconnectDB();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
+import { CHANNEL_META, POST_CHANNELS, type PostChannel } from '@shared';
 import { EmptyState } from '../components/common/EmptyState';
 import { useToast } from '../components/common/Toast';
 import { AppShell } from '../components/layout/AppShell';
@@ -15,12 +16,14 @@ import { usePostActions } from '../hooks/usePostActions';
 export default function Home() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<'foryou' | 'following'>('foryou');
+  const [channel, setChannel] = useState<PostChannel | 'all'>('all');
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const postRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const { user, suggestions } = useAuth();
   const {
     feedPosts,
     feedTab,
+    feedChannel,
     feedNextCursor,
     feedLoading,
     feedLoadingMore,
@@ -38,7 +41,7 @@ export default function Home() {
     let cancelled = false;
     (async () => {
       try {
-        await loadFeed(tab);
+        await loadFeed(tab, channel);
       } catch (error) {
         if (!cancelled) {
           showToast(error instanceof Error ? error.message : 'Unable to load feed', 'error');
@@ -48,7 +51,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, tab, loadFeed, showToast]);
+  }, [user?.id, tab, channel, loadFeed, showToast]);
 
   const focusedPostId = focusedIndex !== null ? feedPosts[focusedIndex]?.id : undefined;
 
@@ -58,8 +61,8 @@ export default function Home() {
   }, [focusedPostId]);
 
   const pollFetcher = useCallback(async () => {
-    return pollNewPostsCount(tab);
-  }, [pollNewPostsCount, tab]);
+    return pollNewPostsCount(tab, undefined, channel);
+  }, [pollNewPostsCount, tab, channel]);
 
   const { pendingCount, clearPending } = usePolling({
     enabled: Boolean(user),
@@ -73,9 +76,18 @@ export default function Home() {
     clearPending();
   };
 
-  const handleComposeSubmit = async (content: string): Promise<boolean> => {
+  const switchChannel = (nextChannel: PostChannel | 'all') => {
+    setChannel(nextChannel);
+    setFocusedIndex(null);
+    clearPending();
+  };
+
+  const handleComposeSubmit = async (
+    content: string,
+    postChannel?: PostChannel,
+  ): Promise<boolean> => {
     try {
-      const { post, aiPending } = await createPost(content);
+      const { post, aiPending } = await createPost(content, undefined, postChannel ?? 'general');
       if (aiPending.length > 0) {
         showToast('Post sent — streaming AI reply…', 'info');
         navigate(`/post/${post.id}`, { state: { aiPending } });
@@ -92,7 +104,7 @@ export default function Home() {
   const handleShowNewPosts = async () => {
     clearPending();
     try {
-      await loadFeed(tab);
+      await loadFeed(tab, channel);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to refresh feed', 'error');
@@ -141,10 +153,37 @@ export default function Home() {
         })}
       </div>
 
+      <div
+        role="group"
+        aria-label="Filter feed by channel"
+        className="flex items-center gap-1 overflow-x-auto border-b border-[#EFF3F4] bg-white px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {(['all', ...POST_CHANNELS] as const).map((item) => {
+          const active = channel === item;
+          const label = item === 'all' ? 'All' : CHANNEL_META[item].label;
+          return (
+            <button
+              key={item}
+              type="button"
+              aria-pressed={active}
+              onClick={() => switchChannel(item)}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                active
+                  ? 'bg-[#0F1419] text-white'
+                  : 'bg-[#EFF3F4] text-[#536471] hover:bg-[#E1E8ED]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
       {user && (
         <PostComposer
           authorName={user.name}
           authorHandle={user.handle}
+          initialChannel={channel === 'all' ? 'general' : channel}
           mentionCandidates={suggestions}
           trendCandidates={trends}
           onSubmit={handleComposeSubmit}
@@ -161,7 +200,7 @@ export default function Home() {
         </button>
       )}
 
-      {feedTab !== tab || (feedLoading && feedPosts.length === 0) ? (
+      {feedTab !== tab || feedChannel !== channel || (feedLoading && feedPosts.length === 0) ? (
         <div className="divide-y divide-[#EFF3F4]">
           {[0, 1, 2].map((idx) => (
             <div key={idx} className="flex gap-3 px-4 py-4">
@@ -177,7 +216,13 @@ export default function Home() {
       ) : feedPosts.length === 0 ? (
         <EmptyState
           icon={<Sparkles className="h-6 w-6 text-[#1D9BF0]" />}
-          title={tab === 'following' ? 'Your Following feed is quiet' : 'No posts yet'}
+          title={
+            tab === 'following'
+              ? 'Your Following feed is quiet'
+              : channel !== 'all'
+                ? `No posts in ${CHANNEL_META[channel].label} yet`
+                : 'No posts yet'
+          }
           description={
             tab === 'following'
               ? 'Follow a few accounts or switch to For You to discover trending discussions.'

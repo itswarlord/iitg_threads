@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
+  BadgeCheck,
   BarChart2,
   Bookmark,
   Heart,
@@ -8,11 +10,11 @@ import {
   Repeat2,
   Trash2,
 } from 'lucide-react';
-import type { PostDTO } from '@shared';
+import { CHANNEL_META, type PostChannel, type PostDTO } from '@shared';
 import { AvatarBadge } from '../common/AvatarBadge';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { RichText } from '../common/RichText';
-import { formatCount, formatRelativeTime } from '../../utils/format';
+import { formatCount, formatRelativeTime, formatUserFlair } from '../../utils/format';
 import { FailedReplyCard } from './FailedReplyCard';
 import { GrokXRayPill } from './GrokXRayPill';
 
@@ -30,6 +32,7 @@ interface PostCardProps {
   onNavigate?: (postId: string) => void;
   onHashtagClick?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
+  onChannelClick?: (channel: PostChannel) => void;
 }
 
 export function PostCard({
@@ -46,10 +49,12 @@ export function PostCard({
   onNavigate,
   onHashtagClick,
   onMentionClick,
+  onChannelClick,
 }: PostCardProps) {
   const [repostMenuOpen, setRepostMenuOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const repostMenuRef = useRef<HTMLDivElement>(null);
+  const inRouter = useInRouterContext();
 
   useEffect(() => {
     if (!repostMenuOpen) return;
@@ -90,6 +95,10 @@ export function PostCard({
     name: 'Unknown',
     isAI: false,
   };
+  const flairText = author.isAI ? '' : formatUserFlair(author.flair, 'compact');
+  const showChannelChip = Boolean(post.channel && post.channel !== 'general');
+  const channelChipClass =
+    'shrink-0 rounded-full bg-[#EFF3F4] px-2 py-0.5 text-[11px] font-semibold text-[#536471] transition-colors hover:bg-[#E1E8ED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D9BF0]/50';
 
   const handleCardClick = () => {
     onNavigate?.(post.id);
@@ -120,25 +129,64 @@ export function PostCard({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[15px] leading-tight">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMentionClick?.(author.handle);
-              }}
-              className="truncate font-bold text-[#0F1419] hover:underline"
-            >
-              {author.name}
-            </button>
-            {author.isAI && (
-              <span className="shrink-0 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
-                AI
-              </span>
-            )}
-            <span className="truncate text-[#536471]">@{author.handle}</span>
-            <span className="text-[#536471]">·</span>
-            <span className="shrink-0 text-[#536471]">{formatRelativeTime(post.createdAt)}</span>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[15px] leading-tight">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMentionClick?.(author.handle);
+                }}
+                className="truncate font-bold text-[#0F1419] hover:underline"
+              >
+                {author.name}
+              </button>
+              {author.verified && (
+                <BadgeCheck
+                  className="h-4 w-4 shrink-0 text-[#1D9BF0]"
+                  aria-label="Verified campus account"
+                />
+              )}
+              {author.isAI && (
+                <span className="shrink-0 rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D9BF0]">
+                  AI
+                </span>
+              )}
+              <span className="truncate text-[#536471]">@{author.handle}</span>
+              {flairText && (
+                <>
+                  <span className="text-[#536471]">·</span>
+                  <span className="truncate text-[12px] text-[#536471]">{flairText}</span>
+                </>
+              )}
+              <span className="text-[#536471]">·</span>
+              <span className="shrink-0 text-[#536471]">{formatRelativeTime(post.createdAt)}</span>
+              {showChannelChip &&
+                (onChannelClick ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChannelClick(post.channel);
+                    }}
+                    className={channelChipClass}
+                  >
+                    {CHANNEL_META[post.channel].label}
+                  </button>
+                ) : inRouter ? (
+                  <Link
+                    to={`/explore?channel=${encodeURIComponent(post.channel)}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className={channelChipClass}
+                  >
+                    {CHANNEL_META[post.channel].label}
+                  </Link>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-[#EFF3F4] px-2 py-0.5 text-[11px] font-semibold text-[#536471]">
+                    {CHANNEL_META[post.channel].label}
+                  </span>
+                ))}
+            </div>
 
             {onDelete && (
               <button
@@ -148,7 +196,7 @@ export function PostCard({
                   setConfirmDeleteOpen(true);
                 }}
                 aria-label="Delete post"
-                className="ml-auto rounded-full p-1.5 text-[#536471] transition-colors hover:bg-[#F4212E]/10 hover:text-[#F4212E]"
+                className="shrink-0 rounded-full p-1.5 text-[#536471] transition-colors hover:bg-[#F4212E]/10 hover:text-[#F4212E]"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -209,6 +257,12 @@ export function PostCard({
                     <span className="truncate font-bold text-[#0F1419]">
                       {post.repostOf.author?.name ?? 'User'}
                     </span>
+                    {post.repostOf.author?.verified && (
+                      <BadgeCheck
+                        className="h-3.5 w-3.5 shrink-0 text-[#1D9BF0]"
+                        aria-label="Verified campus account"
+                      />
+                    )}
                     <span className="truncate text-[#536471]">
                       @{post.repostOf.author?.handle ?? 'user'}
                     </span>

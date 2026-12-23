@@ -1,3 +1,4 @@
+import { POST_CHANNELS, type PostChannel } from '@shared';
 import crypto from 'node:crypto';
 import type {
   AITag,
@@ -228,26 +229,37 @@ export function createCacheService(provider: CacheClientProvider) {
   };
 
   // --- For You Snapshot Feed ---
-  const getForYouLatestSnapshotId = async (): Promise<string | null> =>
-    withRedis(async (client) => client.get('feed:foryou:latest'), null);
+  const forYouLatestKey = (channel?: PostChannel | 'all'): string =>
+    !channel || channel === 'all' ? 'feed:foryou:latest' : `feed:foryou:${channel}:latest`;
+
+  const getForYouLatestSnapshotId = async (channel?: PostChannel | 'all'): Promise<string | null> =>
+    withRedis(async (client) => client.get(forYouLatestKey(channel)), null);
 
   const getForYouSnapshot = async (snapshotId: string): Promise<ForYouSnapshot | null> =>
     getJson<ForYouSnapshot>(`feed:foryou:snapshot:${snapshotId}`);
 
-  const saveForYouSnapshot = async (snapshot: ForYouSnapshot): Promise<boolean> =>
+  const saveForYouSnapshot = async (
+    snapshot: ForYouSnapshot,
+    channel?: PostChannel | 'all',
+  ): Promise<boolean> =>
     withRedis(async (client) => {
+      const latestKey = forYouLatestKey(channel);
       await client.set(`feed:foryou:snapshot:${snapshot.snapshotId}`, JSON.stringify(snapshot), {
         EX: CACHE_TTLS.FORYOU_SNAPSHOT_SEC,
       });
-      await client.set('feed:foryou:latest', snapshot.snapshotId, {
+      await client.set(latestKey, snapshot.snapshotId, {
         EX: CACHE_TTLS.FORYOU_LATEST_SEC,
       });
       return true;
     }, false);
 
-  // Only clears latest pointer so active snap:<id>:<offset> paginators remain immutable
-  const invalidateForYouLatest = async (): Promise<void> =>
-    delKey('feed:foryou:latest', 'feed:foryou:latest');
+  // Only clears latest pointer(s) so active snap:<id>:<offset> paginators remain immutable
+  const invalidateForYouLatest = async (channel?: PostChannel): Promise<void> => {
+    const keys = channel
+      ? Array.from(new Set(['feed:foryou:latest', forYouLatestKey(channel)]))
+      : ['feed:foryou:latest', ...POST_CHANNELS.map((ch) => forYouLatestKey(ch))];
+    await Promise.all(keys.map((key) => delKey(key, key)));
+  };
 
   // --- Trends & News ---
   const getCachedTrends = async (): Promise<CachedTrendsPayload | null> =>

@@ -3,10 +3,12 @@ import type {
   AIMessageMetaDTO,
   AITag,
   CheckpointMode,
+  PostChannel,
   PostDTO,
   ProviderId,
   RouteCategory,
   UserDTO,
+  UserFlairDTO,
   UserSummaryDTO,
 } from '@shared';
 
@@ -16,11 +18,16 @@ export interface SerializableUserSummary {
   name: string;
   isAI?: boolean;
   aiTag?: AITag | null;
+  verified?: boolean;
+  hostel?: string | null;
+  branch?: string | null;
+  yearLabel?: string | null;
 }
 
 export interface SerializableUser extends SerializableUserSummary {
   username: string;
   bio?: string | null;
+  rollNumber?: string | null;
   onboarded?: boolean;
   followers?: unknown[];
   following?: unknown[];
@@ -62,6 +69,7 @@ export interface SerializablePost {
   parentPostId?: unknown;
   rootPostId?: unknown;
   repostOf?: SerializablePost | unknown;
+  channel?: PostChannel | null;
   hashtags?: string[];
   mentions?: string[];
   likes?: unknown[];
@@ -108,13 +116,24 @@ function isPopulatedPost(post: unknown): post is SerializablePost {
   return Boolean(post && typeof post === 'object' && '_id' in post && 'createdAt' in post);
 }
 
+function buildFlair(doc: SerializableUserSummary): UserFlairDTO | undefined {
+  const flair: UserFlairDTO = {};
+  if (doc.hostel) flair.hostel = doc.hostel;
+  if (doc.branch) flair.branch = doc.branch;
+  if (doc.yearLabel) flair.yearLabel = doc.yearLabel;
+  return Object.keys(flair).length > 0 ? flair : undefined;
+}
+
 export function serializeUserSummary(doc: SerializableUserSummary): UserSummaryDTO {
+  const flair = buildFlair(doc);
   return {
     id: String(doc._id),
     handle: doc.handle,
     name: doc.name,
     isAI: Boolean(doc.isAI),
     ...(doc.aiTag ? { aiTag: doc.aiTag } : {}),
+    ...(doc.verified ? { verified: true } : {}),
+    ...(flair ? { flair } : {}),
   };
 }
 
@@ -122,7 +141,9 @@ export function serializeUser(
   doc: SerializableUser,
   viewerId?: string,
   postsCount = 0,
+  includeSelfFields = false,
 ): UserDTO {
+  const flair = buildFlair(doc);
   return {
     id: String(doc._id),
     handle: doc.handle,
@@ -132,6 +153,9 @@ export function serializeUser(
     onboarded: Boolean(doc.onboarded),
     isAI: Boolean(doc.isAI),
     ...(doc.aiTag ? { aiTag: doc.aiTag } : {}),
+    ...(doc.verified ? { verified: true } : {}),
+    ...(flair ? { flair } : {}),
+    ...(includeSelfFields && doc.rollNumber ? { rollNumber: doc.rollNumber } : {}),
     followersCount: Array.isArray(doc.followers) ? doc.followers.length : 0,
     followingCount: Array.isArray(doc.following) ? doc.following.length : 0,
     postsCount,
@@ -204,6 +228,7 @@ export function serializePost(
     parentPostId: doc.parentPostId ? String(doc.parentPostId) : null,
     rootPostId: doc.rootPostId ? String(doc.rootPostId) : null,
     repostOf,
+    channel: doc.channel ?? 'general',
     hashtags: deleted || !Array.isArray(doc.hashtags) ? [] : [...doc.hashtags],
     mentions: deleted || !Array.isArray(doc.mentions) ? [] : [...doc.mentions],
     likesCount: deleted || !Array.isArray(doc.likes) ? 0 : doc.likes.length,

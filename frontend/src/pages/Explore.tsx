@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Hash, Newspaper, Search } from 'lucide-react';
-import type { PostDTO, UserDTO } from '@shared';
+import { BadgeCheck, Hash, Newspaper, Search } from 'lucide-react';
+import {
+  CHANNEL_META,
+  POST_CHANNELS,
+  type PostChannel,
+  type PostDTO,
+  type UserDTO,
+} from '@shared';
 import { apiRequest } from '../api/client';
 import { AvatarBadge } from '../components/common/AvatarBadge';
 import { EmptyState } from '../components/common/EmptyState';
@@ -14,11 +20,21 @@ import { useAuth } from '../context/AuthContext';
 import { useFeed } from '../context/FeedContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { usePostActions } from '../hooks/usePostActions';
+import { formatUserFlair } from '../utils/format';
+
+function parseChannelParam(raw: string | null): PostChannel | 'all' {
+  if (raw && (POST_CHANNELS as readonly string[]).includes(raw)) {
+    return raw as PostChannel;
+  }
+  return 'all';
+}
 
 export default function Explore() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
+  const paramChannel = parseChannelParam(searchParams.get('channel'));
   const [queryInput, setQueryInput] = useState(initialQuery);
+  const [activeChannel, setActiveChannel] = useState<PostChannel | 'all'>(paramChannel);
   const [filterType, setFilterType] = useState<'all' | 'users' | 'posts'>('all');
   const debouncedQuery = useDebounce(queryInput, 150);
 
@@ -33,8 +49,8 @@ export default function Explore() {
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
-    const paramQ = searchParams.get('q') ?? '';
-    setQueryInput(paramQ);
+    setQueryInput(searchParams.get('q') ?? '');
+    setActiveChannel(parseChannelParam(searchParams.get('channel')));
   }, [searchParams]);
 
   const trimmedInput = queryInput.trim();
@@ -43,14 +59,22 @@ export default function Explore() {
     ? ''
     : (trimmedInput === paramQ ? paramQ : debouncedQuery).trim();
   const isDebouncing = Boolean(trimmedInput) && trimmedInput !== activeQuery;
+  const hasActiveFilter = Boolean(activeQuery) || activeChannel !== 'all';
 
   const resetResults = () => {
     setMatchedUsers([]);
     setMatchedPostIds([]);
   };
 
+  const updateParams = (nextQ: string, nextChannel: PostChannel | 'all') => {
+    const params: Record<string, string> = {};
+    if (nextQ.trim()) params.q = nextQ.trim();
+    if (nextChannel !== 'all') params.channel = nextChannel;
+    setSearchParams(params, { replace: true });
+  };
+
   useEffect(() => {
-    if (!activeQuery) {
+    if (!activeQuery && activeChannel === 'all') {
       setMatchedUsers([]);
       setMatchedPostIds([]);
       setSearching(false);
@@ -63,8 +87,11 @@ export default function Explore() {
     setSearching(true);
     (async () => {
       try {
+        const params = new URLSearchParams({ type: filterType });
+        if (activeQuery) params.set('q', activeQuery);
+        if (activeChannel !== 'all') params.set('channel', activeChannel);
         const res = await apiRequest<{ users: UserDTO[]; posts: PostDTO[] }>(
-          `/api/search?q=${encodeURIComponent(activeQuery)}&type=${filterType}`,
+          `/api/search?${params.toString()}`,
         );
         if (cancelled) return;
         ingestPosts(res.posts);
@@ -84,7 +111,7 @@ export default function Explore() {
     return () => {
       cancelled = true;
     };
-  }, [activeQuery, filterType, user?.id, ingestPosts, showToast]);
+  }, [activeQuery, activeChannel, filterType, user?.id, ingestPosts, showToast]);
 
   const matchedPosts = matchedPostIds
     .map((id) => postsById[id])
@@ -95,11 +122,15 @@ export default function Explore() {
       resetResults();
     }
     setQueryInput(next);
-    if (next.trim()) {
-      setSearchParams({ q: next.trim() }, { replace: true });
-    } else {
-      setSearchParams({}, { replace: true });
+    updateParams(next, activeChannel);
+  };
+
+  const applyChannel = (nextChannel: PostChannel | 'all') => {
+    if (nextChannel !== activeChannel) {
+      resetResults();
     }
+    setActiveChannel(nextChannel);
+    updateParams(trimmedInput, nextChannel);
   };
 
   const handleFollowCandidate = async (candidate: UserDTO) => {
@@ -158,7 +189,7 @@ export default function Explore() {
                 resetResults();
               }
               setQueryInput(val);
-              if (!val.trim()) setSearchParams({}, { replace: true });
+              if (!val.trim()) updateParams('', activeChannel);
             }}
             placeholder="Search posts, #hashtags, or @users"
             aria-label="Search posts, hashtags, or users"
@@ -166,7 +197,33 @@ export default function Explore() {
           />
         </form>
 
-        <div className="mt-2 grid grid-cols-3">
+        <div
+          role="group"
+          aria-label="Filter search by channel"
+          className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {(['all', ...POST_CHANNELS] as const).map((item) => {
+            const active = activeChannel === item;
+            const label = item === 'all' ? 'All' : CHANNEL_META[item].label;
+            return (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={active}
+                onClick={() => applyChannel(item)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#0F1419] text-white'
+                    : 'bg-[#EFF3F4] text-[#536471] hover:bg-[#E1E8ED]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-1 grid grid-cols-3">
           {(['all', 'users', 'posts'] as const).map((key) => {
             const active = filterType === key;
             return (
@@ -186,12 +243,12 @@ export default function Explore() {
         </div>
       </div>
 
-      {!activeQuery ? (
+      {!hasActiveFilter ? (
         <div>
           <section className="border-b border-[#EFF3F4]">
             <div className="flex items-center gap-2 px-4 pb-2 pt-4">
               <Newspaper className="h-5 w-5 text-[#1D9BF0]" />
-              <h2 className="text-[19px] font-extrabold text-[#0F1419]">Today’s News</h2>
+              <h2 className="text-[19px] font-extrabold text-[#0F1419]">Campus Notices</h2>
             </div>
             <div className="divide-y divide-[#EFF3F4]">
               {news.map((item) => (
@@ -216,7 +273,7 @@ export default function Explore() {
           <section>
             <div className="flex items-center gap-2 px-4 pb-2 pt-4">
               <Hash className="h-5 w-5 text-[#1D9BF0]" />
-              <h2 className="text-[19px] font-extrabold text-[#0F1419]">Trending Hashtags</h2>
+              <h2 className="text-[19px] font-extrabold text-[#0F1419]">Campus Trending</h2>
             </div>
             <div className="divide-y divide-[#EFF3F4]">
               {trends.map((trend, idx) => (
@@ -242,15 +299,30 @@ export default function Explore() {
         <div className="p-6 text-center text-[14px] text-[#536471]">Searching…</div>
       ) : matchedUsers.length === 0 && matchedPosts.length === 0 ? (
         <EmptyState
-          title={`No results for "${activeQuery}"`}
-          description="Try searching for a different keyword, @handle, or #hashtag."
+          title={
+            activeQuery
+              ? `No results for "${activeQuery}"`
+              : filterType === 'users'
+                ? 'Enter a search term to filter people'
+                : `No posts in ${CHANNEL_META[activeChannel as PostChannel].label} yet`
+          }
+          description={
+            !activeQuery && filterType === 'users'
+              ? 'Switch to All or Posts to browse this channel, or search a name, @handle, hostel, or branch.'
+              : 'Try a different keyword, channel, @handle, or #hashtag.'
+          }
           action={
             <button
               type="button"
-              onClick={() => applyQuery('')}
+              onClick={() => {
+                resetResults();
+                setQueryInput('');
+                setActiveChannel('all');
+                setSearchParams({}, { replace: true });
+              }}
               className="rounded-full border border-[#CFD9DE] px-4 py-2 text-[14px] font-bold text-[#0F1419] hover:bg-[#EFF3F4]"
             >
-              Clear search
+              Clear filters
             </button>
           }
         />
@@ -259,7 +331,11 @@ export default function Explore() {
           {matchedUsers.length > 0 && (
             <section className="border-b border-[#EFF3F4]">
               <h3 className="px-4 pb-1 pt-3 text-[14px] font-bold text-[#536471]">People</h3>
-              {matchedUsers.map((candidate) => (
+              {matchedUsers.map((candidate) => {
+                const flairText = candidate.isAI
+                  ? ''
+                  : formatUserFlair(candidate.flair, 'compact');
+                return (
                 <div
                   key={candidate.id}
                   className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F7F9F9]"
@@ -279,13 +355,22 @@ export default function Explore() {
                         <span className="truncate text-[15px] font-bold text-[#0F1419]">
                           {candidate.name}
                         </span>
+                        {candidate.verified && (
+                          <BadgeCheck
+                            className="h-4 w-4 shrink-0 text-[#1D9BF0]"
+                            aria-label="Verified campus account"
+                          />
+                        )}
                         {candidate.isAI && (
                           <span className="rounded-full bg-[#1D9BF0]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#1D9BF0]">
                             AI
                           </span>
                         )}
                       </div>
-                      <div className="text-[13px] text-[#536471]">@{candidate.handle}</div>
+                      <div className="truncate text-[13px] text-[#536471]">
+                        @{candidate.handle}
+                        {flairText ? ` · ${flairText}` : ''}
+                      </div>
                       {candidate.bio && (
                         <p className="mt-0.5 line-clamp-1 text-[13px] text-[#0F1419]">
                           {candidate.bio}
@@ -301,7 +386,8 @@ export default function Explore() {
                     />
                   )}
                 </div>
-              ))}
+                );
+              })}
             </section>
           )}
 
@@ -317,6 +403,7 @@ export default function Explore() {
               onNavigate={actions.handleNavigatePost}
               onHashtagClick={(tag) => applyQuery(`#${tag}`)}
               onMentionClick={actions.handleMentionClick}
+              onChannelClick={applyChannel}
             />
           ))}
         </div>

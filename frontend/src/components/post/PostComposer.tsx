@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { PostDTO, TrendDTO, UserSummaryDTO } from '@shared';
+import {
+  CHANNEL_META,
+  POST_CHANNELS,
+  type PostChannel,
+  type PostDTO,
+  type TrendDTO,
+  type UserSummaryDTO,
+} from '@shared';
 import { useOptionalFeed } from '../../context/FeedContext';
 import { formatRelativeTime } from '../../utils/format';
 import { AvatarBadge } from '../common/AvatarBadge';
@@ -21,7 +28,9 @@ interface PostComposerProps {
   replyToPostId?: string;
   quotedPost?: PostDTO | null;
   initialValue?: string;
-  onSubmit: (content: string) => Promise<boolean | void> | boolean | void;
+  initialChannel?: PostChannel;
+  showChannelPicker?: boolean;
+  onSubmit: (content: string, channel?: PostChannel) => Promise<boolean | void> | boolean | void;
   mentionCandidates?: UserSummaryDTO[];
   trendCandidates?: TrendDTO[];
   authorName?: string;
@@ -49,11 +58,13 @@ function findActiveTrigger(value: string, caret: number): TriggerMatch | null {
 }
 
 export function PostComposer({
-  placeholder = "What's happening?",
+  placeholder,
   submitLabel = 'Post',
   replyToPostId,
   quotedPost,
   initialValue = '',
+  initialChannel,
+  showChannelPicker,
   onSubmit,
   mentionCandidates = [],
   trendCandidates = [],
@@ -64,6 +75,7 @@ export function PostComposer({
   externalInsert = null,
 }: PostComposerProps) {
   const [content, setContent] = useState(initialValue);
+  const [selectedChannel, setSelectedChannel] = useState<PostChannel>(initialChannel ?? 'general');
   const [caret, setCaret] = useState(initialValue.length);
   const [submitting, setSubmitting] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -73,6 +85,12 @@ export function PostComposer({
   contentRef.current = content;
   const feed = useOptionalFeed();
   const postsById = feed?.postsById;
+
+  useEffect(() => {
+    if (initialChannel && !contentRef.current.trim()) {
+      setSelectedChannel(initialChannel);
+    }
+  }, [initialChannel]);
 
   useEffect(() => {
     if (!externalInsert) return;
@@ -230,11 +248,12 @@ export function PostComposer({
     if (!canSubmit) return;
     setSubmitting(true);
     try {
-      const result = await onSubmit(content.trim());
+      const result = await onSubmit(content.trim(), selectedChannel);
       if (result !== false) {
         setContent('');
         setCaret(0);
         setActiveIndex(0);
+        setSelectedChannel(initialChannel ?? 'general');
       }
     } catch {
       // Preserve draft when submission fails; caller handles error toast
@@ -250,6 +269,9 @@ export function PostComposer({
   const strokeDashoffset = circumference * (1 - progress);
   const ringColor = isOverLimit ? '#F4212E' : charCount >= 260 ? '#F59E0B' : '#1D9BF0';
 
+  const channelPickerVisible = showChannelPicker ?? (!replyToPostId && !quotedPost);
+  const effectivePlaceholder = placeholder ?? CHANNEL_META[selectedChannel].placeholder;
+
   return (
     <div
       data-reply-to={replyToPostId ?? undefined}
@@ -258,13 +280,41 @@ export function PostComposer({
       <AvatarBadge name={authorName} handle={authorHandle} size="md" />
 
       <div className="relative min-w-0 flex-1">
+        {channelPickerVisible && (
+          <div
+            role="radiogroup"
+            aria-label="Post channel"
+            className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {POST_CHANNELS.map((channel) => {
+              const active = selectedChannel === channel;
+              return (
+                <button
+                  key={channel}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setSelectedChannel(channel)}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D9BF0]/50 ${
+                    active
+                      ? 'bg-[#0F1419] text-white'
+                      : 'bg-[#EFF3F4] text-[#536471] hover:bg-[#E1E8ED]'
+                  }`}
+                >
+                  {CHANNEL_META[channel].label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           value={content}
           autoFocus={autoFocus}
           rows={compact ? 2 : 3}
-          placeholder={placeholder}
-          aria-label={placeholder}
+          placeholder={effectivePlaceholder}
+          aria-label={effectivePlaceholder}
           onChange={(e) => {
             setContent(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);

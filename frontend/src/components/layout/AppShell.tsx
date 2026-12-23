@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
+import type { PostChannel } from '@shared';
 import { useAuth } from '../../context/AuthContext';
 import { useFeed } from '../../context/FeedContext';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
@@ -40,7 +41,7 @@ export function AppShell({
   const { showToast } = useToast();
 
   useEffect(() => {
-    document.title = title ? `${title} / X Clone` : 'X Clone';
+    document.title = title ? `${title} / IITG Threads` : 'IITG Threads';
   }, [title]);
 
   useModalFocusTrap(composeOpen, composeModalRef);
@@ -76,9 +77,9 @@ export function AppShell({
     },
   });
 
-  const handleModalSubmit = async (content: string): Promise<boolean> => {
+  const handleModalSubmit = async (content: string, channel?: PostChannel): Promise<boolean> => {
     try {
-      const { post, aiPending } = await createPost(content);
+      const { post, aiPending } = await createPost(content, undefined, channel);
       setComposeOpen(false);
       if (aiPending.length > 0) {
         showToast('Post sent — streaming AI reply…', 'info');
@@ -148,7 +149,7 @@ export function AppShell({
                 <X className="h-5 w-5" />
               </button>
               <span className="text-[13px] font-medium text-[#536471]">
-                Tip: Mention @grok for AI routing
+                Tip: Mention @grok for campus AI routing
               </span>
             </div>
 

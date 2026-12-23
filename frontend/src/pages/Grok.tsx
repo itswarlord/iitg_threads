@@ -14,10 +14,18 @@ const CIRCUIT_BADGE_CLASS: Record<ProviderHealthDTO['circuitState'], string> = {
 };
 
 const PRESET_PROMPTS = [
-  { label: 'Coding debug', prompt: 'Fix TypeError in async function ```const x = await fetch()```' },
-  { label: 'Quick Q&A', prompt: 'What is the CAP theorem in one line?' },
-  { label: 'Creative pitch', prompt: 'Write a punchy launch tagline for @grok' },
-  { label: 'Follow-up (+3)', prompt: 'Why did that fail?' },
+  {
+    label: 'CS lab debug',
+    prompt: 'Fix TypeError in async fetch for CS241 lab ```const res = await fetch()```',
+  },
+  {
+    label: 'Campus Q&A',
+    prompt: 'What is the shortest walk from Kapili hostel to Core 2 in one line?',
+  },
+  {
+    label: 'Alcheringa tagline',
+    prompt: 'Write a punchy Alcheringa tagline for IITG Threads with @grok',
+  },
 ];
 
 export default function Grok() {
@@ -89,7 +97,7 @@ export default function Grok() {
         <div>
           <h2 className="text-[20px] font-extrabold text-[#0F1419]">Grok Command Center</h2>
           <p className="text-[12px] text-[#536471]">
-            Deterministic multi-LLM routing, 3-state circuit breakers & telemetry
+            Deterministic multi-LLM routing for IITG Threads · 3-state circuit breakers & telemetry
           </p>
         </div>
         <button

@@ -411,4 +411,31 @@ describe('Stage 5 Redis cache, limiters & circuit breaker', () => {
     fake.advanceSec(301);
     expect(await cache.getCachedAIReply(key)).toBeNull();
   });
+
+  it('scopes For You snapshot pointers per channel and invalidates both all and target channel', async () => {
+    const fake = createFakeRedis();
+    const cache = createCacheService({
+      getClient: () => fake.client,
+      isReady: fake.isReady,
+      now: fake.now,
+    });
+
+    await cache.saveForYouSnapshot({ snapshotId: 'snap-all', ids: ['p1', 'p2'] }, 'all');
+    await cache.saveForYouSnapshot({ snapshotId: 'snap-acad', ids: ['p1'] }, 'academics');
+    await cache.saveForYouSnapshot({ snapshotId: 'snap-hostel', ids: ['p2'] }, 'hostels');
+
+    expect(await cache.getForYouLatestSnapshotId('all')).toBe('snap-all');
+    expect(await cache.getForYouLatestSnapshotId('academics')).toBe('snap-acad');
+    expect(await cache.getForYouLatestSnapshotId('hostels')).toBe('snap-hostel');
+
+    await cache.invalidateForYouLatest('academics');
+    expect(await cache.getForYouLatestSnapshotId('all')).toBeNull();
+    expect(await cache.getForYouLatestSnapshotId('academics')).toBeNull();
+    // Unrelated channel pointer and immutable snapshot payloads stay intact
+    expect(await cache.getForYouLatestSnapshotId('hostels')).toBe('snap-hostel');
+    expect(await cache.getForYouSnapshot('snap-acad')).toEqual({
+      snapshotId: 'snap-acad',
+      ids: ['p1'],
+    });
+  });
 });
