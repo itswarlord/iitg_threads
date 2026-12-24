@@ -1,0 +1,552 @@
+\documentclass[9pt,a4paper,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{libertine}
+\usepackage[libertine]{newtxmath}
+\usepackage{microtype}
+\usepackage[left=10.5mm,right=10.5mm,top=8.8mm,bottom=10mm,footskip=5mm,columnsep=5.8mm]{geometry}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+% Restrained monochrome + single steel-slate accent
+\definecolor{ink}{HTML}{14171A}
+\definecolor{muted}{HTML}{525860}
+\definecolor{rulecol}{HTML}{CBD2D9}
+\definecolor{tint}{HTML}{F4F6F8}
+\definecolor{accent}{HTML}{1E3A5F}
+\definecolor{accentbg}{HTML}{EDF2F7}
+
+% Muted colors used ONLY for Thread MRI budget bars (matching UI semantics)
+\definecolor{mUser}{HTML}{6D5B97}
+\definecolor{mRoot}{HTML}{2B6CB0}
+\definecolor{mSib}{HTML}{94A3B8}
+\definecolor{mSum}{HTML}{C07A28}
+\definecolor{mRec}{HTML}{2F855A}
+\definecolor{mTrig}{HTML}{1E293B}
+
+\pagestyle{plain}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{1.6pt}
+\raggedbottom
+
+\titleformat{\section}{\normalfont\fontsize{9.2}{10.4}\selectfont\bfseries\color{ink}}{\thesection.}{0.4em}{}[\vspace{1pt}{\color{ink!55}\hrule height 0.5pt}]
+\titlespacing*{\section}{0pt}{5.5pt}{2.6pt}
+
+\titleformat{\subsection}{\normalfont\fontsize{7.9}{9.0}\selectfont\bfseries\color{ink}}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{3.6pt}{1.2pt}
+
+\captionsetup{
+  font={scriptsize,rm},
+  labelfont={bf},
+  skip=1.8pt
+}
+
+\setlist[itemize]{leftmargin=9.5pt,itemsep=1.1pt,topsep=1.2pt,parsep=0pt,partopsep=0pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+\fontsize{7.35}{8.7}\selectfont
+\color{ink}
+
+% =============================================================================
+% PAGE 1: TITLE, 2-LINE INTRO, COMPARISON TABLE & SYSTEM ARCHITECTURE
+% =============================================================================
+\twocolumn[{%
+  \begin{center}
+    {\fontsize{15.5}{17.5}\selectfont\bfseries IITG Threads (@grok): System Architecture}
+  \end{center}
+  \vspace{2.5pt}
+  {\color{ink}\hrule height 0.85pt}
+  \vspace{3.2pt}
+  \begin{minipage}{\textwidth}
+    \fontsize{8.1}{10.0}\selectfont
+    IITG Threads is a campus microblogging app where IIT Guwahati students, clubs, and boards share updates across channels like academics, hostels, and placements.
+    Instead of relying on one black-box AI bot, tagging @grok routes each question to a fitting model, remembers the right thread and personal context without mixing topics, and lets every student inspect and control what the app knows.
+  \end{minipage}
+  \vspace{3.2pt}
+  {\color{rulecol}\hrule height 0.45pt}
+  \vspace{4.2pt}
+
+  \centering
+  {\footnotesize\textbf{Table 1.} What sets IITG Threads apart from a basic microblog clone.}\\[2pt]
+  \fontsize{6.95}{8.2}\selectfont
+  \setlength{\tabcolsep}{5pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{27mm} >{\raggedright\arraybackslash}p{45mm} L@{}}
+    \toprule
+    \textbf{Dimension} & \textbf{Basic Clone} & \textbf{IITG Threads} \\
+    \midrule
+    Campus context & Generic global feed & Six IITG channels, verified club badges, student tags, and roll-number signup preview \\
+    Model selection & One model handles every prompt & Up to two bots reply in parallel; @grok auto-router stays separate from direct @groq \\
+    Context memory & Sends raw chat history until it overflows & Branch-local summaries, nearby reply peek, and three-tier personal interest memory \\
+    Transparency & No view into routing or ranking & Per-reply X-Ray summary, personal Profile MRI, and free Thread MRI inspector \\
+    Live streaming & Lost text if the connection drops & 60\,s replay buffer catches up cleanly; failed replies keep a Retry option \\
+    Feed ranking & Identical timeline for every user & Time-decayed interests, mute/pause/reset controls, and 20\% fresh campus posts \\
+    Fault tolerance & Breaks when cache stops or drifts mid-scroll & Optional Redis with database fallback, frozen feed pages, and safe post deletion \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{5pt}
+
+  % FIGURE 1: SYSTEM ARCHITECTURE
+  \begin{tikzpicture}[
+    x=1mm, y=1mm, >=Latex,
+    blk/.style={rectangle, draw=ink!75, line width=0.55pt, fill=white, align=center, font=\fontsize{6.4}{7.5}\selectfont, inner xsep=3.2pt, inner ysep=2.2pt},
+    ar/.style={->, line width=0.6pt, color=ink!85},
+    lbl/.style={font=\fontsize{5.4}{6.2}\selectfont, text=muted, fill=white, inner sep=0.9pt}
+  ]
+    \node[blk, fill=accentbg, draw=accent, minimum width=40mm, minimum height=15.5mm] (fe) at (0,0) {
+      \textbf{Web App (React)}\\
+      Feeds, threads, profiles,\\
+      live replies, and MRI views
+    };
+    \node[blk, fill=tint, minimum width=48mm, minimum height=15.5mm] (be) at (59,0) {
+      \textbf{Backend Server (Express)}\\
+      Validates requests, ranks feeds,\\
+      manages memory, and routes AI
+    };
+    \node[blk, minimum width=50mm, minimum height=7mm] (mg) at (130, 5.8) {
+      \textbf{MongoDB (permanent data)}\\
+      Accounts, posts, alerts, history, graph
+    };
+    \node[blk, fill=tint, minimum width=50mm, minimum height=7mm] (rd) at (130, -2.8) {
+      \textbf{Redis (optional speed layer)}\\
+      Feed pages, recent events, limits, breakers
+    };
+    \node[blk, minimum width=50mm, minimum height=6.2mm] (ai) at (130, -11.0) {
+      \textbf{Free-Tier AI Providers}\\
+      Gemini, Groq (fast/deep), OpenRouter
+    };
+    \node[blk, draw=accent!80, dashed, fill=white, minimum width=106mm, minimum height=4.8mm] (sh) at (30, -12.6) {
+      \textbf{Shared Rules (TypeScript):} one contract for data shapes, channels, campus tags, and checks
+    };
+
+    \draw[ar, <->] (fe.east) -- node[lbl, above=0.6pt]{REST + live stream} node[lbl, below=0.6pt]{user identity header} (be.west);
+    \draw[ar] (83, 3.8) -- (94, 3.8) |- node[lbl, pos=0.28]{read/write} (mg.west);
+    \draw[ar] (83, -1.4) -- node[lbl, pos=0.48]{fallback safe} (rd.west);
+    \draw[ar] (83, -6.0) -- (94, -6.0) |- node[lbl, pos=0.28]{live stream} (ai.west);
+    \draw[ar, dashed, color=accent!85] (fe.south) -- (fe.south |- sh.north);
+    \draw[ar, dashed, color=accent!85] (59, -7.75) -- (59, -10.2);
+  \end{tikzpicture}
+  \vspace{1.6pt}\\
+  {\scriptsize\textbf{Fig.\,1.} Four-part system architecture. All services also launch together in one step via Docker Compose.}
+  \vspace{4.5pt}
+}]
+\setcounter{table}{1}
+
+% =============================================================================
+% PAGE 1, COL 1: MAIN SYSTEM ARCHITECTURE & USER FLOW
+% =============================================================================
+
+\section{How the Main System Works}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  bx/.style={rectangle, draw=ink!75, line width=0.5pt, fill=white, font=\fontsize{5.8}{6.7}\selectfont, align=center, inner xsep=2.2pt, inner ysep=1.9pt},
+  ar/.style={->, line width=0.54pt, color=ink!80}
+]
+  \node[bx, fill=accentbg, minimum width=25mm, minimum height=7.6mm] (u1) at (0,0) {\textbf{1. User Action}\\post, reply, like, feed};
+  \node[bx, fill=tint, minimum width=26mm, minimum height=7.6mm] (u2) at (31.5,0) {\textbf{2. Gatekeeper}\\origin, size, user check};
+  \node[bx, fill=tint, minimum width=25mm, minimum height=7.6mm] (u3) at (63,0) {\textbf{3. Validate}\\reject bad fields};
+
+  \node[bx, minimum width=27mm, minimum height=7.6mm] (d1) at (63,-12.8) {\textbf{4. Save Data}\\MongoDB update};
+  \node[bx, fill=tint, minimum width=27mm, minimum height=7.6mm] (d2) at (31.5,-12.8) {\textbf{5. Cache + Signal}\\refresh, log event};
+  \node[bx, fill=accentbg, minimum width=25mm, minimum height=7.6mm] (d3) at (0,-12.8) {\textbf{6. AI Check}\\up to 2 bots? stream};
+
+  \node[bx, minimum width=37mm, minimum height=7.6mm] (r1) at (12,-25.2) {\textbf{7a. Feed Read (For You)}\\frozen ID page + live counts};
+  \node[bx, minimum width=37mm, minimum height=7.6mm] (r2) at (54,-25.2) {\textbf{7b. Screen Update}\\instant UI + 25\,s refresh};
+
+  \draw[ar] (u1) -- (u2);
+  \draw[ar] (u2) -- (u3);
+  \draw[ar] (u3) -- (d1);
+  \draw[ar] (d1) -- (d2);
+  \draw[ar] (d2) -- (d3);
+  \draw[ar] (d3.south) -- ++(0,-2.4) -| (r1.north);
+  \draw[ar] (d3.south) -- ++(0,-2.4) -| (r2.north);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,2.} Life of a request from a user click to database storage and screen update.}
+\end{center}
+
+The web app has nine screens built in React and talks to an Express server over standard requests and live Server-Sent Events. It stays strictly text-only---no media uploads, push alerts, or WebSockets. A shared TypeScript rulebook ensures both sides agree on data shapes and reject invalid inputs immediately.
+
+\subsection{Typical Student User Flow}
+\begin{itemize}
+  \item \textbf{Join and set identity:} A student enters a sample roll number to preview their branch, hostel, and year, picks a unique handle, and follows starter clubs. The roll number stays private to the owner afterward.
+  \item \textbf{Browse and post:} On Home, students filter across six campus channels (academics, hostels, clubs, placements, lost and found, general), switch between \textit{For You} and \textit{Following}, and compose posts with mention and hashtag suggestions.
+  \item \textbf{Scroll without jumping:} Opening \textit{For You} saves a frozen ordered list of post IDs in Redis for two minutes. As you scroll, the server fills each page with fresh likes, replies, and authors from MongoDB so posts never shift or repeat mid-scroll.
+  \item \textbf{Engage cleanly:} Likes, reposts, and bookmarks update immediately on screen and roll back automatically if a save fails. A lightweight check every 25 seconds surfaces a banner when new posts arrive, and keyboard shortcuts speed navigation.
+  \item \textbf{Find and track:} Explore searches posts, people, hashtags, and Campus Notices while highlighting trending topics. Notifications group alerts like likes, reposts, follows, replies, and AI answers without duplicate spam.
+\end{itemize}
+
+\vspace{3pt}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  tb/.style={rectangle, draw=ink!75, line width=0.5pt, fill=white, font=\fontsize{5.8}{6.7}\selectfont, align=center, inner xsep=2.6pt, inner ysep=1.9pt},
+  ar/.style={->, line width=0.5pt, color=ink!80},
+  lb/.style={font=\fontsize{5.1}{5.9}\selectfont, text=muted, fill=white, inner sep=0.55pt}
+]
+  \node[tb, fill=tint, minimum width=15mm, minimum height=7.4mm] (t0) at (0,0) {Delete\\post};
+  \node[tb, fill=accentbg, minimum width=22mm, minimum height=7.4mm] (t1) at (24,0) {Has replies\\or quotes?};
+  \node[tb, fill=tint, minimum width=28mm, minimum height=7mm] (t2) at (56,5.5) {\textbf{Leave placeholder}\\clear text, keep links};
+  \node[tb, minimum width=28mm, minimum height=7mm] (t3) at (56,-5.5) {\textbf{Remove fully}\\clean empty parent};
+  \draw[ar] (t0) -- (t1);
+  \draw[ar] (t1.east) |- node[lb, pos=0.65]{yes} (t2.west);
+  \draw[ar] (t1.east) |- node[lb, pos=0.65]{no} (t3.west);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,3.} Safe deletion preserves reply threads and quote cards.}
+\end{center}
+
+Removing a post with no replies deletes it right away. If others have replied to or quoted it, the text is cleared and replaced with \textit{``This post was deleted''} so the thread stays readable. Once its last reply or quote goes away, the placeholder cleans itself up upward.
+
+\newpage
+
+% =============================================================================
+% PAGE 1, COL 2: AI ENGINE (@grok) & STREAMING USER FLOW
+% =============================================================================
+
+\section{AI Engine (@grok): Routing and Streaming}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  st/.style={rectangle, draw=ink!75, line width=0.5pt, fill=white, font=\fontsize{5.8}{6.7}\selectfont, align=center, inner xsep=2.2pt, inner ysep=1.8pt},
+  ar/.style={->, line width=0.53pt, color=ink!80}
+]
+  \node[st, fill=accentbg, minimum width=80mm, minimum height=5.8mm] (p1) at (0,0) {\textbf{1. Read tags:} ignore code blocks; keep up to 2 AI tags per post};
+  \node[st, fill=tint, minimum width=18.8mm, minimum height=7.2mm] (b1) at (-30.6,-8.8) {\textbf{Coding}\\up to 9 $\to$ Gemini};
+  \node[st, fill=tint, minimum width=18.8mm, minimum height=7.2mm] (b2) at (-10.2,-8.8) {\textbf{Reasoning}\\up to 8 $\to$ Gemini};
+  \node[st, fill=tint, minimum width=18.8mm, minimum height=7.2mm] (b3) at (10.2,-8.8) {\textbf{Quick Q\&A}\\up to 6 $\to$ Groq};
+  \node[st, fill=tint, minimum width=18.8mm, minimum height=7.2mm] (b4) at (30.6,-8.8) {\textbf{Creative}\\0 or 3 $\to$ OpenRtr};
+  \node[st, minimum width=80mm, minimum height=5.8mm] (p2) at (0,-17.8) {\textbf{2. Follow-up bonus (+3):} keep prior model if short or referential};
+  \node[st, fill=accentbg, minimum width=80mm, minimum height=5.8mm] (p3) at (0,-25.2) {\textbf{3. Pick healthy model:} skip paused providers; keep backup order};
+
+  \draw[ar] (p1.south) -- ++(0,-1.6) -| (b1.north);
+  \draw[ar] (p1.south) -- ++(0,-1.6) -| (b2.north);
+  \draw[ar] (p1.south) -- ++(0,-1.6) -| (b3.north);
+  \draw[ar] (p1.south) -- ++(0,-1.6) -| (b4.north);
+  \draw[ar] (b1.south) -- ++(0,-1.6) -| (p2.north);
+  \draw[ar] (b2.south) -- ++(0,-1.6) -| (p2.north);
+  \draw[ar] (b3.south) -- ++(0,-1.6) -| (p2.north);
+  \draw[ar] (b4.south) -- ++(0,-1.6) -| (p2.north);
+  \draw[ar] (p2) -- (p3);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,4.} Rule-based @grok router (under 1\,ms, no extra AI call needed).}
+\end{center}
+
+\subsection{How a Question Gets Matched to a Model}
+Instead of spending an extra AI call just to classify a post, the router scores every question locally in under a millisecond and saves a short plain-English explanation shown in the reply's X-Ray badge.
+
+\begin{itemize}
+  \item \textbf{Four buckets:} Code blocks, error names, and technical keywords steer coding questions to Gemini. Longer or multi-turn questions asking \textit{why} or \textit{compare} steer reasoning to Gemini. Short factual questions pick Groq's fast model, and creative writing prompts pick OpenRouter.
+  \item \textbf{Follow-up continuity:} Short replies like \textit{``make it shorter''} or \textit{``fix line 12''} get a gentle +3 bonus to keep the prior model so tone and reasoning stay steady. A strong shift in topic overrides that bonus automatically.
+  \item \textbf{Direct tags and Groq tiers:} Tagging @gemini, @groq, or @openrouter skips scoring and calls that provider directly without silently swapping if it is off. Groq uses its fast model for quick answers and summaries, and its reasoning model for harder prompts and fallbacks.
+  \item \textbf{Parallel dual replies:} Tagging two bots in one post (such as @gemini and @groq) starts both from the same thread snapshot and streams them side by side so students can compare answers live.
+\end{itemize}
+
+\vspace{2.5pt}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  act/.style={rectangle, draw=ink!75, fill=tint, font=\fontsize{5.7}{6.5}\selectfont\bfseries, minimum width=17mm, minimum height=5.1mm, align=center},
+  ms/.style={->, line width=0.53pt, color=ink!85},
+  ml/.style={font=\fontsize{5.0}{5.8}\selectfont, fill=white, inner sep=0.65pt, text=ink}
+]
+  \node[act, fill=accentbg] (u) at (0,0) {Browser\\Screen};
+  \node[act] (s) at (23.5,0) {Server\\Worker};
+  \node[act] (b) at (47,0) {Replay\\Buffer (60\,s)};
+  \node[act, fill=accentbg] (a) at (70.5,0) {AI Model\\+ DB};
+  \foreach \n in {u,s,b,a} {\draw[dashed, color=rulecol, line width=0.45pt] (\n.south) -- (\n.south |- 0,-26.0);}
+  \draw[ms] (0,-4.6) -- node[ml, above=0.25pt]{submit post} (23.5,-4.6);
+  \draw[ms, dashed] (23.5,-7.8) -- node[ml, above=0.25pt]{post saved + pending} (0,-7.8);
+  \draw[ms] (0,-11.0) -- node[ml, above=0.25pt]{open live stream} (23.5,-11.0);
+  \draw[ms] (23.5,-14.2) -- node[ml, above=0.25pt]{cache check / ask AI} (70.5,-14.2);
+  \draw[ms] (70.5,-17.3) -- node[ml, above=0.25pt]{stream reply chunks} (47,-17.3);
+  \draw[ms] (47,-20.1) -- node[ml, above=0.25pt]{replay + live text} (0,-20.1);
+  \draw[ms] (23.5,-22.8) -- node[ml, above=0.25pt]{save final reply} (70.5,-22.8);
+  \draw[ms] (47,-25.4) -- node[ml, above=0.25pt]{finish (keep 60\,s)} (0,-25.4);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,5.} Live replies run separately from the browser connection so drops never lose text.}
+\end{center}
+
+\subsection{AI Reply User Flow and Recovery}
+When a student submits a post tagging @grok, their post saves immediately and a live placeholder card appears. The server connects directly to the chosen AI provider (12-second timeout, no heavy vendor libraries, so exact failure reasons trigger clean failover) and writes arriving words into a 60-second replay buffer. If Wi-Fi drops or the student refreshes, reconnecting catches up without duplicating text, and the reply still finishes saving in MongoDB even if the tab closes.
+
+If streaming breaks before the first word, the server retries once as a normal request. If every backup fails or hits a rate limit, only the post's author sees a clean \textbf{Retry} card with a short cooldown. Clicking the X-Ray badge on any finished reply opens its model, routing reason, thread turns read, fallback status, speed, and token counts. The Grok Command Center collects live provider health, cache savings, and a free dry-run router tester.
+
+\newpage
+
+% =============================================================================
+% PAGE 2: 3-TIER USER CONTEXT PIPELINE (FULL WIDTH)
+% =============================================================================
+\twocolumn[{%
+  \begin{center}
+  \begin{tikzpicture}[
+    x=1mm, y=1mm, >=Latex,
+    nd/.style={rectangle, draw=ink!75, line width=0.55pt, fill=white, align=center, font=\fontsize{6.3}{7.3}\selectfont, inner xsep=2.8pt, inner ysep=2.2pt},
+    ar/.style={->, line width=0.58pt, color=ink!80}
+  ]
+    \node[nd, fill=tint, minimum width=30mm, minimum height=14.2mm] (ev) at (0,0) {
+      \textbf{14 User Actions}\\
+      views, likes, replies,\\
+      follows, undos, mutes
+    };
+    \node[nd, fill=accentbg, minimum width=32mm, minimum height=6.4mm] (r1) at (39.5, 3.8) {
+      \textbf{Tier 1:} Hot 30 in Redis (7\,d)
+    };
+    \node[nd, minimum width=32mm, minimum height=6.4mm] (m1) at (39.5, -3.8) {
+      \textbf{History:} 30\,d log in MongoDB
+    };
+    \node[nd, fill=tint, minimum width=36mm, minimum height=14.2mm] (t2) at (81.5,0) {
+      \textbf{Tier 2: Scores + Summary}\\
+      7\,d half-life (last 100 actions)\\
+      Groq interest summary\\
+      (template fallback if offline)
+    };
+    \node[nd, minimum width=31mm, minimum height=14.2mm] (t3) at (123,0) {
+      \textbf{Tier 3: Interest Graph}\\
+      personal links to channels,\\
+      tags, authors, and\\
+      paired hashtags
+    };
+    \node[nd, fill=accentbg, minimum width=31mm, minimum height=6.4mm] (o1) at (162, 3.8) {
+      \textbf{For You Feed} (up to 2.2$\times$)
+    };
+    \node[nd, fill=accentbg, minimum width=31mm, minimum height=6.4mm] (o2) at (162, -3.8) {
+      \textbf{All 4 AI Bots} (personal note)
+    };
+
+    \draw[ar] (ev.east) |- (r1.west);
+    \draw[ar] (ev.east) |- (m1.west);
+    \draw[ar] (m1.east) -- (t2.west);
+    \draw[ar] (t2.east) -- (t3.west);
+    \draw[ar] (t3.east) |- (o1.west);
+    \draw[ar] (t3.east) |- (o2.west);
+  \end{tikzpicture}
+  \vspace{1.6pt}\\
+  {\scriptsize\textbf{Fig.\,6.} Three-tier personal memory pipeline. Repeat views count once per 30\,min, and private roll numbers never enter any tier.}
+  \end{center}
+  \vspace{4.2pt}
+}]
+
+% =============================================================================
+% PAGE 2, COL 1: CONTEXT WINDOW & THREE-TIER MEMORY
+% =============================================================================
+
+\section{Context Window and User Memory}
+
+Pasting an entire social thread into an AI prompt mixes up side conversations and hits free-tier size limits quickly. IITG Threads avoids both problems by combining a \textbf{branch-safe thread window} with \textbf{three-tier personal memory}, so replies stay focused, affordable, and tailored to the person asking.
+
+\subsection{Thread Context Window}
+\begin{center}
+\begin{tikzpicture}[x=0.0094mm, y=1.08mm]
+  \node[font=\fontsize{5.4}{6.2}\selectfont, anchor=center] at (3500, 22.8) {
+    \textcolor{mUser}{\rule{3.4pt}{3.4pt}}\,user\;\;
+    \textcolor{mRoot}{\rule{3.4pt}{3.4pt}}\,root+quote\;\;
+    \textcolor{mSib}{\rule{3.4pt}{3.4pt}}\,nearby\;\;
+    \textcolor{mSum}{\rule{3.4pt}{3.4pt}}\,summary\;\;
+    \textcolor{mRec}{\rule{3.4pt}{3.4pt}}\,recent\;\;
+    \textcolor{mTrig}{\rule{3.4pt}{3.4pt}}\,question
+  };
+  \foreach \x/\l in {0/0, 2000/2k, 4000/4k, 6000/6k} {
+    \draw[color=rulecol, line width=0.4pt] (\x, 1.4) -- (\x, 19.2);
+    \node[font=\fontsize{5.2}{5.9}\selectfont, text=muted] at (\x, -0.7) {\l};
+  }
+  \node[font=\fontsize{6.0}{6.8}\selectfont\bfseries, anchor=east] at (-160, 15.8) {Groq};
+  \fill[mUser] (0,13.8) rectangle (200,17.8);
+  \fill[mRoot] (200,13.8) rectangle (650,17.8);
+  \fill[mSib] (650,13.8) rectangle (950,17.8);
+  \fill[mSum] (950,13.8) rectangle (1500,17.8);
+  \fill[mRec] (1500,13.8) rectangle (2650,17.8);
+  \fill[mTrig] (2650,13.8) rectangle (3000,17.8);
+  \node[font=\fontsize{5.3}{6.0}\selectfont, anchor=west, text=muted] at (3180, 15.8) {2,800 cap};
+
+  \node[font=\fontsize{6.0}{6.8}\selectfont\bfseries, anchor=east] at (-160, 9.9) {Gemini};
+  \fill[mUser] (0,7.9) rectangle (360,11.9);
+  \fill[mRoot] (360,7.9) rectangle (1160,11.9);
+  \fill[mSib] (1160,7.9) rectangle (1660,11.9);
+  \fill[mSum] (1660,7.9) rectangle (2860,11.9);
+  \fill[mRec] (2860,7.9) rectangle (5760,11.9);
+  \fill[mTrig] (5760,7.9) rectangle (6360,11.9);
+  \node[font=\fontsize{5.3}{6.0}\selectfont, anchor=west, text=muted] at (6520, 9.9) {6k};
+
+  \node[font=\fontsize{6.0}{6.8}\selectfont\bfseries, anchor=east] at (-160, 4.0) {OpenRtr};
+  \fill[mUser] (0,2.0) rectangle (380,6.0);
+  \fill[mRoot] (380,2.0) rectangle (1180,6.0);
+  \fill[mSib] (1180,2.0) rectangle (1680,6.0);
+  \fill[mSum] (1680,2.0) rectangle (2880,6.0);
+  \fill[mRec] (2880,2.0) rectangle (6180,6.0);
+  \fill[mTrig] (6180,2.0) rectangle (6780,6.0);
+  \node[font=\fontsize{5.3}{6.0}\selectfont, anchor=west, text=muted] at (6940, 4.0) {6.4k};
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,7.} Character budgets for each AI provider (about 4 characters per token).}
+\end{center}
+
+\begin{table}[h]
+\centering
+\caption{Context size limits in characters (reply counts in parentheses).}
+\fontsize{6.2}{7.3}\selectfont
+\setlength{\tabcolsep}{2.4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\columnwidth}{@{}L c c c c c c c@{}}
+\toprule
+\textbf{Provider} & \textbf{Total} & \textbf{User} & \textbf{Root+Q} & \textbf{Nearby} & \textbf{Sum.} & \textbf{Recent} & \textbf{Ask} \\
+\midrule
+Groq       & 2,800 & 200 & 450 & 300\,(2) & 550   & 1,150\,(4) & 350 \\
+Gemini     & 6,000 & 360 & 800 & 500\,(3) & 1,200 & 2,900\,(8) & 600 \\
+OpenRouter & 6,400 & 380 & 800 & 500\,(3) & 1,200 & 3,300\,(6) & 600 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  sg/.style={rectangle, draw=ink!65, line width=0.45pt, font=\fontsize{5.4}{6.1}\selectfont, align=center, minimum height=6mm, inner xsep=1.9pt},
+  ar/.style={->, line width=0.45pt, color=ink!70}
+]
+  \node[sg, fill=mUser!18] (s1) at (0,0) {user\\[-0.3pt]\tiny drop 1st};
+  \node[sg, fill=mRoot!18] (s2) at (15.5,0) {root+\\[-0.3pt]\tiny quote};
+  \node[sg, fill=mSum!20] (s3) at (30,0) {sum.\\[-0.3pt]\tiny 8+ turns};
+  \node[sg, fill=mSib!25, dashed] (s4) at (44,0) {nearby\\[-0.3pt]\tiny 2--3};
+  \node[sg, fill=mRec!18] (s5) at (58,0) {recent\\[-0.3pt]\tiny turns};
+  \node[sg, fill=white, line width=0.65pt] (s6) at (72.5,0) {new\\[-0.3pt]\tiny ask};
+  \draw[ar] (s1) -- (s2);
+  \draw[ar] (s2) -- (s3);
+  \draw[ar] (s3) -- (s4);
+  \draw[ar] (s4) -- (s5);
+  \draw[ar] (s5) -- (s6);
+\end{tikzpicture}
+\vspace{1.2pt}\\
+{\scriptsize\textbf{Fig.\,8.} Order of sections sent to the AI, matching the colors in Thread MRI.}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{Staying on the right branch:} When replying inside a thread, the app walks straight up that exact reply chain (up to 30 posts), pins the original post and any quoted post, and peeks at the top 2--3 nearby replies so the AI understands parallel ideas without mixing topics.
+  \item \textbf{Branch-only summaries:} Once a branch passes 8 turns, older replies are quietly condensed after the reply finishes (using Groq, or a simple rule-based fallback if busy, capped at 6 summaries per minute). Saving the summary on that branch guarantees sibling discussions never bleed together.
+  \item \textbf{Fair trimming:} Long earlier replies are trimmed to keep their start and end (60\% of recent budget), while the post being replied to keeps 75\% so specific follow-ups stay clear. Spare space from shorter sections flows automatically into recent turns.
+  \item \textbf{Safe shrinking and protection:} If a call falls back to a smaller model (such as Gemini to Groq), personal background drops \emph{first} so the actual conversation survives without extra database reads. All user text, channels, tags, and summaries are wrapped and escaped so no post can hijack AI instructions.
+\end{itemize}
+
+\subsection{Three-Tier Personal Memory}
+\begin{itemize}
+  \item \textbf{Tier 1 (recent window):} Holds the last 30 actions in Redis for a week (counting repeated views once per 30 minutes), backed by a 30-day MongoDB log covering 14 action types.
+  \item \textbf{Tier 2 (scores and written profile):} Weights the latest 100 actions with time decay to rank interests, then builds a short readable Markdown summary via Groq (falling back to a clean template if Groq is unavailable).
+  \item \textbf{Tier 3 (interest graph):} Keeps personal links between each student and the channels, hashtags, authors, and paired tags they engage with most. Private roll numbers never enter any tier or AI prompt.
+\end{itemize}
+
+\newpage
+
+% =============================================================================
+% PAGE 2, COL 2: RANKING, MRI, REDIS, SAFETY & ROADMAP
+% =============================================================================
+
+\section{Ranking Formulas and Dual MRI}
+{\fontsize{7.4}{8.8}\selectfont
+\begin{align}
+  w_{\mathrm{dec}}(e) &= w(e)\cdot \exp\!\left(-\tfrac{\ln 2}{7}\,\max(0,\Delta t_{\mathrm{days}})\right) \\
+  G(p) &= \frac{2L + 3R + 4C + 1}{(\max(0,h) + 2)^{1.5}} \\
+  \mathrm{Score}(p) &= G(p)\cdot
+  \begin{cases}
+    0.30 & \text{if muted} \\
+    1 + 0.45\hat{s}_{\mathrm{ch}} + 0.40\hat{s}_{\mathrm{tag}} + 0.35\hat{s}_{\mathrm{auth}} & \text{else}
+  \end{cases}
+\end{align}
+}
+\vspace{-2pt}
+
+Actions carry signed weights from light signals like views (+1) and likes (+3) up to replies (+6) and follows (+7), plus undo and mute penalties (-3 to -8). Every action loses half its weight after 7 days so old habits fade naturally.
+
+In \textit{For You}, replies weigh most in baseline gravity ($G$), and personal boosts cap at $2.20\times$ so strong campus-wide posts cannot be buried. Muting drops a topic to $0.30\times$ without erasing history. New users (under 3 actions) receive gentle starter boosts from branch, year, and up to 5 follows. Every fifth slot (20\%) pulls a popular post from outside the user's top channel to keep discovery fresh. Cached answers for personalized AI questions are isolated per user so one student's reply never serves to another.
+
+\subsection{Inspect-and-Control User Flow (Dual MRI)}
+\begin{itemize}
+  \item \textbf{Profile MRI (owner only):} Students open their own \textit{My Algorithm} tab to see their recent activity source (Redis or database fallback), click to mute topics, explore a visual interest graph, download their written summary, check the top 5 feed ranking shifts, pause personalization, or wipe everything.
+  \item \textbf{Thread MRI (zero AI cost):} On any thread page, clicking \textit{Inspect Context} color-codes which posts fit inside the AI's reading window and which fall outside. Users can switch between Groq, Gemini, and OpenRouter budgets live and preview their own private personal note.
+\end{itemize}
+
+\section{Redis Resilience and Rate Limits}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  st/.style={rectangle, draw=ink!75, line width=0.55pt, font=\fontsize{5.9}{6.8}\selectfont\bfseries, minimum width=21.5mm, minimum height=7.4mm, align=center},
+  ar/.style={->, line width=0.56pt, color=ink!80},
+  lb/.style={font=\fontsize{5.0}{5.8}\selectfont, align=center, text=muted, fill=white, inner sep=0.65pt}
+]
+  \node[st, fill=white] (cl) at (0,0) {CLOSED\\{\fontsize{4.9}{5.5}\selectfont normal traffic}};
+  \node[st, fill=accentbg, draw=accent] (op) at (49,0) {OPEN\\{\fontsize{4.9}{5.5}\selectfont skip 60\,s}};
+  \node[st, fill=tint] (ho) at (24.5,-13.4) {HALF\_OPEN\\{\fontsize{4.9}{5.5}\selectfont 1 test call}};
+  \draw[ar] (cl.east) -- node[lb, above=0.7pt]{2 fails in 30\,s\\or bad API key} (op.west);
+  \draw[ar] (op.south) |- node[lb, pos=0.35, right=1.6pt]{60\,s wait\\expires} (ho.east);
+  \draw[ar] (ho.west) -| node[lb, pos=0.25, below=2pt]{test passes} (cl.south);
+  \draw[ar, dashed] (ho.north east) -- node[lb, pos=0.45, right=2.4pt]{test fails} (op.south west);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,9.} Three-state circuit breaker. Only one test request runs during recovery; bad user input never trips it.}
+\end{center}
+
+\begin{table}[h]
+\centering
+\caption{What Redis stores, how long it lives, and what each entry protects.}
+\fontsize{6.2}{7.3}\selectfont
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\columnwidth}{@{}l l l L@{}}
+\toprule
+\textbf{Role} & \textbf{Kind} & \textbf{Life} & \textbf{Purpose} \\
+\midrule
+Feed pages      & Text list   & 1--2\,min & Freezes top 100 post IDs so scrolling never drifts \\
+AI reply cache  & Saved text  & 5\,min    & Reuses repeated standalone answers per user scope \\
+Rate limits     & Rolling log & 65\,s     & Caps per min: 10 live, 20 cached, 30 IP, 6 summaries \\
+Recent activity & Short list  & 7\,days   & Last 30 user events with 30\,min view dedupe \\
+Short locks     & Lock flag   & 5--30\,s  & Stops double submits, duplicate summaries, retry spam \\
+Trends/Profiles & Saved text  & 15--180\,s & Speeds reads; cleared right after new activity \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Redis is strictly optional. Before every cache step, the server checks if Redis is reachable; if it stops, the server logs a single warning, reports MongoDB healthy with Redis offline, and keeps running smoothly using MongoDB and lightweight in-memory locks.
+
+\section{Safety, Setup, Testing, and Roadmap}
+\begin{itemize}
+  \item \textbf{Privacy and ownership:} Passwords are encrypted and never sent back to the browser. Roll numbers stay visible only to the owner. Users can only edit, delete, or retry their own content.
+  \item \textbf{Input and display safety:} Every incoming request is checked against strict rules, search text is safely escaped, request size is capped at 64\,KB, and only allowed web origins can connect. Text renders safely without raw HTML and permits only standard web links.
+  \item \textbf{Honest campus AI:} Bots are instructed not to invent missing exam dates, mess menus, or notice deadlines, pointing students to official campus bodies instead.
+  \item \textbf{Easy start and zero-key mode:} One-click launchers work on Windows, macOS, Linux, and Docker. Without API keys, the entire social app, sample threads, dry-run router tester, and template interest summaries still run.
+  \item \textbf{Sample data and tests:} Seeding safely loads 16 campus accounts (4 AI bots, 9 verified clubs and boards, 3 students) and 36 posts across all 6 channels. An automated suite of 180 tests across 23 files verifies backend logic, screens, and startup scripts.
+\end{itemize}
+
+\vspace{2.5pt}
+\begin{center}
+\begin{tikzpicture}[
+  x=1mm, y=1mm, >=Latex,
+  rm/.style={rectangle, draw=ink!65, line width=0.5pt, fill=tint, font=\fontsize{5.5}{6.3}\selectfont, align=center, minimum height=6.6mm, minimum width=14mm, inner xsep=1.9pt},
+  ar/.style={->, line width=0.5pt, color=ink!75}
+]
+  \node[rm] (s1) at (0,0) {OneStop\\SSO};
+  \node[rm] (s2) at (18,0) {ERP \&\\HAB Alerts};
+  \node[rm] (s3) at (36.5,0) {Handbook\\Search};
+  \node[rm] (s4) at (55,0) {Fests \&\\Gatelog};
+  \node[rm] (s5) at (72.5,0) {Offline\\App};
+  \draw[ar] (s1) -- (s2);
+  \draw[ar] (s2) -- (s3);
+  \draw[ar] (s3) -- (s4);
+  \draw[ar] (s4) -- (s5);
+\end{tikzpicture}
+\vspace{1.5pt}\\
+{\scriptsize\textbf{Fig.\,10.} Planned IITG campus ecosystem integrations.}
+\end{center}
+
+\end{document}

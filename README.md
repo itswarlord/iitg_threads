@@ -22,6 +22,7 @@
 [Context & MRI](#context-window--mri-scans) ·
 [Math & budgets](#math--budgets) ·
 [Try it out](#try-it-out) ·
+[Architecture PDF](docs/architecture-note.pdf) ·
 [Roadmap](#future-plans--campus-ecosystem)
 
 </div>
@@ -51,7 +52,7 @@ Open **`http://localhost:5173`** once it's running.
 - **Demo login:** `@iitg_dev` / `password123` (or click **Fill Demo Account** on `/auth`).
 - **Sample Sign Up roll numbers:** `230101042`, `240121011`, `220102019` (synthetic, unregistered).
 - **Without API keys:** the entire campus app, dry-run **Test Router**, seeded AI threads, and deterministic `.md` fallback dossiers all work. Live `@grok`/`@gemini`/`@groq`/`@openrouter` tags return a clean *"unconfigured"* card instead of crashing.
-- **To enable live AI replies:** set **both** `*_API_KEY` and `*_MODEL` for any provider in `.env` (for example, `GEMINI_API_KEY` + `GEMINI_MODEL`).
+- **To enable live AI replies:** set **both** `*_API_KEY` and model env var(s) for any provider in `.env` (`GEMINI_API_KEY` + `GEMINI_MODEL`, `OPENROUTER_API_KEY` + `OPENROUTER_MODEL`, or `GROQ_API_KEY` + `GROQ_MODEL_FAST` / `GROQ_MODEL_REASON`).
 
 > **Test Redis fail-open (Docker setup):** run `docker compose stop redis`, then open `http://localhost:5000/api/health` — it returns `{ "status": "ok", "mongo": true, "redis": false }` and the app keeps running via MongoDB.
 
@@ -62,7 +63,7 @@ Needs Node.js 20+, MongoDB on `localhost:27017`, and optionally Redis on `localh
 
 ```bash
 npm install
-cp .env.example .env   # set both *_API_KEY and *_MODEL for any AI provider you enable
+cp .env.example .env   # set *_API_KEY + model var(s) for any AI provider you enable
 npm run seed           # adds sample campus accounts & posts (safe to re-run)
 npm run dev            # starts frontend (:5173) and backend (:5000)
 ```
@@ -394,7 +395,7 @@ backend/   Express server, Mongo models, Redis helper, @grok AI engine, seed.js
 frontend/  9 screens, Light Theme UI, streaming & accessibility hooks
 tests/     14 backend · 7 frontend · 2 launcher test files (180 tests total)
 scripts/   One-click launchers: start.mjs (local) & docker-start.mjs (Docker)
-docs/      Design docs, specs/plans, PS.pdf & README screenshots
+docs/      2-page architecture-note.pdf, DESIGN.md, specs/plans, PS.pdf & screenshots
 ```
 
 </details>
@@ -402,7 +403,7 @@ docs/      Design docs, specs/plans, PS.pdf & README screenshots
 <details>
 <summary>Environment variables (<code>.env.example</code>)</summary>
 
-Leaving any API key or model empty turns that AI provider off cleanly—the rest of the app still works. To enable live replies, set **both** the key and model variable.
+Leaving any API key or model env var empty turns that AI provider off cleanly—the rest of the app still works. To enable live replies, set the key **and** model variable (`GROQ_MODEL_FAST` and/or `GROQ_MODEL_REASON` for Groq).
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
